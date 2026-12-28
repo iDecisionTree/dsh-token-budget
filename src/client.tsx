@@ -3,8 +3,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { defaults, invalid, K, workLimits, type Settings } from './policy.ts'
+import { changelog, checkVersion, currentVersion, desktopUpdate, releaseNotes } from './updates.ts'
 
 const css =
   '.tb-page{color:var(--dsw-alias-label-primary);font:inherit;max-width:690px;margin-inline:auto;padding:8px 2px 24px;font-variant-numeric:tabular-nums}' +
@@ -16,6 +17,8 @@ const css =
   '.tb-page .tb-strip span{min-width:1px}.tb-page .tb-key{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}.tb-page output{display:block;font-size:18px;font-weight:550;margin-top:3px}' +
   '.tb-page summary{padding:14px 0;cursor:pointer;font-weight:500}.tb-page details{border-bottom:1px solid var(--dsw-alias-border-l2)}.tb-page footer{margin:12px 0}' +
   '.tb-page button{cursor:pointer;font:inherit;padding:7px 13px;border:none;border-radius:8px;background:transparent;color:inherit}.tb-page button:disabled{opacity:.5;cursor:default}.tb-page button:enabled:hover{filter:brightness(.93);background-color:color-mix(in srgb,currentColor 8%,transparent)}' +
+  '.tb-update{scroll-margin-bottom:22px;border-top:1px solid var(--dsw-alias-border-l2);padding-top:14px;font-size:13px;line-height:1.55;overflow-wrap:anywhere}.tb-update a{margin-inline-start:12px;color:inherit;text-decoration:underline;text-underline-offset:3px}.tb-update button{padding:5px 10px;border:1px solid var(--dsw-alias-border-l4)}' +
+  '.tb-update .tb-result{margin-top:10px}.tb-update ul{list-style:disc;margin:8px 0;padding-inline-start:18px}.tb-update li{margin:4px 0}.tb-update code{display:block;user-select:all;white-space:pre-wrap;font-size:12px;border-radius:8px;padding:10px;background:color-mix(in srgb,currentColor 6%,transparent);margin:8px 0}' +
   '.tb-page .tb-save,.tb-page .tb-save:enabled:hover{background:var(--dsw-alias-button-primary-fill,#4167e9);color:var(--dsw-alias-label-primary-foreground,#fff)}.tb-page [role=alert]{color:var(--dsw-alias-state-error-primary,#cc4949);margin:10px 0;font-size:13px}'
 const text = {
   zh: {
@@ -42,6 +45,19 @@ const text = {
     error: '保存失败或设置已更新，请撤销并重试。',
     readonly: '当前配置只读',
     basis: '按扣除交接缓冲区后的可工作额度计算，任一项先到就提醒。',
+    installed: '当前版本',
+    check: '检查更新',
+    checking: '正在检查…',
+    log: '更新日志',
+    available: '发现新版本',
+    current: '已是最新版本',
+    ahead: '当前版本较新，GitHub 最新版本为',
+    failed: '无法从 GitHub 获取版本，请检查网络后重试。',
+    instructions:
+      '仅适用于从 GitHub 默认分支安装的桌面版。请先复制命令，等待任务结束并完全退出 DSH，在终端执行后重新打开。',
+    copy: '复制更新命令',
+    copied: '已复制',
+    manual: '请选中上方命令手动复制。',
     wait: '加载设置中…',
   },
   en: {
@@ -68,6 +84,19 @@ const text = {
     error: 'Settings changed or save failed. Discard and retry.',
     readonly: 'Read-only settings',
     basis: 'Percentages exclude the reserve. The first limit reached triggers the reminder.',
+    installed: 'Current version',
+    check: 'Check for updates',
+    checking: 'Checking…',
+    log: 'Changelog',
+    available: 'Update available',
+    current: 'Up to date',
+    ahead: 'Local version is newer. Latest on GitHub',
+    failed: 'Could not read the version from GitHub. Check your connection and try again.',
+    instructions:
+      'Desktop installs from the default GitHub branch only. Copy the command, wait for tasks to finish and quit DSH. Run the command in a terminal, then reopen DSH.',
+    copy: 'Copy update command',
+    copied: 'Copied',
+    manual: 'Select and copy the command above manually.',
     wait: 'Loading settings…',
   },
 }
@@ -79,6 +108,90 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     'settings.tokenBudget': Key
   }
 }
+function UpdatePanel({ t }: { t: (k: Key) => string }) {
+  const [result, show] = useState<
+    'idle' | 'checking' | 'failed' | Awaited<ReturnType<typeof checkVersion>>
+  >('idle')
+  const [notes, setNotes] = useState<string[]>([])
+  const [copy, setCopy] = useState<'copy' | 'copied' | 'manual'>('copy')
+  const request = useRef<AbortController | null>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  useEffect(() => () => request.current?.abort(), [])
+  useEffect(() => {
+    if (result !== 'idle' && result !== 'checking') panel.current?.scrollIntoView({ block: 'nearest' })
+  }, [result, notes, copy])
+  async function check() {
+    request.current?.abort()
+    const controller = new AbortController()
+    request.current = controller
+    const { signal } = controller
+    show('checking')
+    setNotes([])
+    setCopy('copy')
+    try {
+      const found = await checkVersion(signal)
+      if (signal.aborted) return
+      show(found)
+      if (found.status === 'available') {
+        const bullets = await releaseNotes(found.latest, signal).catch(() => [])
+        if (!signal.aborted && bullets.length) setNotes(bullets)
+      }
+    } catch {
+      if (!signal.aborted) show('failed')
+    }
+  }
+  async function copyCommand() {
+    try {
+      await navigator.clipboard.writeText(desktopUpdate)
+      setCopy('copied')
+    } catch {
+      setCopy('manual')
+    }
+  }
+  return (
+    <div className="tb-update" ref={panel}>
+      <div className="tb-flex">
+        <span>
+          {t('installed')} {currentVersion}
+          <a href={changelog} target="_blank" rel="noopener noreferrer">
+            {t('log')} ↗
+          </a>
+        </span>
+        <button type="button" onClick={check} disabled={result === 'checking'}>
+          {t(result === 'checking' ? 'checking' : 'check')}
+        </button>
+      </div>
+      <div role="status">
+        {result === 'failed' && <div className="tb-result">{t('failed')}</div>}
+        {typeof result === 'object' && (
+          <div className="tb-result">
+            <strong>
+              {t(result.status)} {result.latest}
+            </strong>
+          </div>
+        )}
+      </div>
+      {typeof result === 'object' && result.status === 'available' && (
+        <>
+          {!!notes.length && (
+            <ul>
+              {notes.map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
+          )}
+          <small>{t('instructions')}</small>
+          <code>{desktopUpdate}</code>
+          <button type="button" onClick={copyCommand}>
+            {t(copy === 'copied' ? 'copied' : 'copy')}
+          </button>
+          {copy === 'manual' && <small role="status">{t('manual')}</small>}
+        </>
+      )}
+    </div>
+  )
+}
+
 function Panel({ form, t }: { form: ConfigForm<Settings>; t: (k: Key) => string }) {
   const state = useSyncExternalStore(
     (cb) => form.subscribe(cb),
@@ -230,6 +343,7 @@ function Panel({ form, t }: { form: ConfigForm<Settings>; t: (k: Key) => string 
           </button>
         </div>
       </footer>
+      <UpdatePanel t={t} />
     </section>
   )
 }
