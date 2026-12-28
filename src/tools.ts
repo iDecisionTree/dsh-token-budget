@@ -51,7 +51,8 @@ function execute(name:Action,h:History,agent:Agent,args:unknown,status:()=>objec
       const r=h.find(id)
       if(!r)return answer({error:'Unknown reference in this session'})
       const start=Math.max(0,offset),end=start+Math.min(12000,Math.max(1,length))
-      return answer({...r,body:r.body.slice(start,end),next_offset:r.body.length>end?end:null})
+      const call=r.kind==='tool_result'&&id.includes(':t')?id.replace(':t',':e'):undefined
+      return answer({...r,...call?{call_id:call}:{},body:r.body.slice(start,end),next_offset:r.body.length>end?end:null})
     }
     case 'new_context':{
       const {handoff,keep=[]}=args as Transfer
@@ -73,7 +74,7 @@ export function toolset(open:(a:Agent)=>History,status:(a:Agent,h:History)=>obje
     output:{
       schema:{type:'object',properties:{text:str,tokenBudget:{type:'object',additionalProperties:true}},required:['text'],additionalProperties:false},
       render:(_,v)=>[{type:'text',text:(v as {text:string}).text}],
-      presentationMeta:(_,v)=>({tokenBudget:(v as Record<string,never>).tokenBudget??null}),
+      presentationMeta:(_,v)=>({tokenBudget:typeof v==='object'&&v!==null&&!Array.isArray(v)?v.tokenBudget??null:null}),
     },
     async execute(a,exec){
       if(!exec.agent)throw new Error('A live Token Budget session is required.')

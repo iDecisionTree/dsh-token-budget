@@ -25,9 +25,10 @@ export async function bootFixture({live=false,settings}={}){
     'dsh-sdk-preset/presets/standard.patch.yml'].flatMap(p=>loadOverlayPatches('test',join(modules,p)))
   patches.push(...loadOverlayPatches('test',join(repo,'cordis.patch.yml')))
   for(const id of ['otel','session-telemetry-otel','session-title-llm','sdk-app-startup','sdk-jsonrpc-server',
-    'hmr','mcp-manager','llm-retry','upstream-skills'])patches.push({id,disabled:true})
+    'hmr','mcp-manager','llm-retry','upstream-skills','creation-recommendations','plugin-recommendations','schedule'])patches.push({id,disabled:true})
   if(settings)patches.push({id:'token-budget',config:settings})
   if(live)patches.push({id:'credentials',config:{path:resolve(liveHome,'.credentials.yaml'),watch:false}})
+  if (live) patches.push({id:'llm-deepseek',config:{models:[{id:'deepseek-flash',name:'DeepSeek-V4.1-Flash',contextWindow:1048576,systemPromptUpdate:'in-history',toolUpdate:'addition-only'}]}})
   const ctx=await boot('tb-test',file,patches)
   const roster=await ctx.agentPresets.list()
   assert.ok(roster.some(p=>p.id==='standard'))

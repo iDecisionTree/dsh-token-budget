@@ -4,6 +4,7 @@ import { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
 let i=0
 const calls=[]
+const usage=[]
 const reply=text=>({type:'text',text})
 const tool=(name,data)=>({type:'tool-call',name,id:'tool_'+(++i),arguments:JSON.stringify(data)})
 const queue=[
@@ -18,13 +19,16 @@ class LocalAdapter extends LlmAdapter {
   async resolveModel(provider,id){return {provider,id,name:id,context:{contextWindow:1048576},defaultMaxTokens:4096}}
   async *stream(options){
     calls.push(options)
-    const block=options.purpose==='compaction'?reply('Synthetic summary'):queue.shift()
+    const item=options.purpose==='compaction'?reply('Synthetic summary'):queue.shift()
+    const block=typeof item==='function'?await item():item
     if(!block)throw Error('Unexpected model call')
-    yield {type:'block-start',index:0,blockType:block.type}
-    if(block.type==='text')yield {type:'text-delta',index:0,text:block.text}
-    else yield {type:'tool-call-delta',index:0,id:block.id,name:block.name,argumentsDelta:block.arguments}
-    yield {type:'block-end',index:0,block}
-    yield {type:'usage',usage:{inputTokens:12000,outputTokens:45,cacheReadTokens:3000}}
+    for(const [index,b] of [block].flat().entries()){
+      yield {type:'block-start',index,blockType:b.type}
+      if(b.type==='text')yield {type:'text-delta',index,text:b.text}
+      else yield {type:'tool-call-delta',index,id:b.id,name:b.name,argumentsDelta:b.arguments}
+      yield {type:'block-end',index,block:b}
+    }
+    yield {type:'usage',usage:{inputTokens:usage.shift()??12000,outputTokens:45,cacheReadTokens:3000}}
     yield {type:'finish',reason:{kind:block.type==='text'?'stop':'tool-calls'}}
   }
 }
@@ -82,6 +86,88 @@ try{
   assert.equal(native.result.kind,'success',JSON.stringify(native))
   assert.equal(calls.at(-1).purpose,'compaction')
   console.log('Resume, idle /new-context and native /compact passed.')
+  await history.sync(resumed.session)
+  const before=history.win
+  queue.push(async()=>{
+    const c=await command('/new-context')
+    assert.equal(c.result.kind,'success')
+    assert.equal((await command('/new-context')).result.kind,'success')
+    return tool('budget_status',{})
+  },tool('new_context',{handoff:{progress:'manual request',next_step:'finish'}}),reply('manual done'))
+  await send(resumed,'Handle requested handoff at the safe step')
+  assert.equal(history.win,before+1)
+  assert.ok(JSON.stringify(calls.at(-2).messages).includes('[Budget:handoff]'))
+  assert.equal(queue.length,0)
+  console.log('Concurrent /new-context requests while running coalesced.')
+  queue.push(async()=>{
+    await command('/new-context')
+    return tool('budget_status',{})
+  },tool('budget_status',{}),reply('fallback done'))
+  await send(resumed,'Ignore the final handoff instruction for this recovery fixture')
+  assert.equal(history.win,before+2)
+  assert.equal(calls.filter(c=>c.purpose==='compaction').length,1)
+  console.log('Missed handoff recovered without a separate summary.')
+  const newWin=history.win
+  queue.push(async()=>{
+    await command('/new-context')
+    return reply('final text during manual handoff '.repeat(400))
+  },reply('No transfer submitted'))
+  await send(resumed,'Test a running command during the final model response')
+  assert.equal(history.win,newWin+1)
+  console.log('Final response during manual handoff: no extra task continuation.')
+  await handle.dispose()
+  handle=await start()
+  const bulk=handle.agent
+  const beforeCalls=calls.length
+  usage.push(304*1024,315*1024,342*1024,371*1024,400*1024)
+  queue.push(...Array.from({length:5},()=>tool('budget_status',{})),reply('No repeat'))
+  const stress=await send(bulk,'Test the warning boundaries using simulated server usage only')
+  const notices=stress.filter(e=>e.type==='user/message'&&e.data.source.kind==='token-budget').map(e=>e.data.content[0].text.split(']')[0].slice(8))
+  assert.deepEqual(notices,['start','notes','prepare','handoff'])
+  assert.equal(stress.filter(e=>e.type==='compaction/end').length,1)
+  assert.equal(calls.length-beforeCalls,6)
+  assert.ok(JSON.stringify(calls.at(-1).messages).includes('<tb-window'))
+  console.log('Synthetic 400K pressure: both reminders, reserve and local forced reset passed.')
+  const next=await ctx.agents.createFromData(await bulk.session.readonlyView().fork('tb-test-child',{
+    at:bulk.session.seq-1,meta:{cwd:process.cwd(),agentPreset:'token-budget'}
+  }),{agentOptions:{provider:'tb-fixture',model:'deepseek-flash'},setup:async scope=>{await ctx.agentPresets.mount(scope,'token-budget')}})
+  try{
+    const branch=ctx.tokenBudget.history(next.agent.session)
+    await branch.sync(next.agent.session)
+    assert.equal(branch.win,2)
+    queue.push(tool('write_note',{action:'create',title:'fork',content:'child only'}),reply('done'))
+    await send(next.agent,'Update this branch only')
+    await branch.sync(next.agent.session)
+    assert.equal(branch.notes()[0].content,'child only')
+    assert.equal(ctx.tokenBudget.history(bulk.session).notes().length,0)
+    console.log('Real SessionData fork inherited window history, subsequent notes isolated.')
+  }finally{await next.dispose()}
+  const h=ctx.tokenBudget.history(bulk.session)
+  queue.push([tool('budget_status',{}),tool('read_notes',{}),tool('search_history',{query:'warning'})],reply('batch done'))
+  const multi=await send(bulk,'Inspect three in one step')
+  await h.sync(bulk.session)
+  const last=multi.filter(e=>e.type==='tool/result').slice(-3)
+  for(const e of last){
+    const key=e.data.message.content[0].text.match(/^\[ref:(w\d+:t\d+)\]/)[1]
+    assert.equal(h.find(key).seq,e.seq)
+  }
+  assert.equal(new Set(last.map(e=>e.data.message.content[0].text)).size,3)
+  const startWindow=h.win
+  queue.push(async()=>{
+    const result=await ctx.commands.execute(bulk,'/new-context',[],AbortSignal.timeout(10000))
+    assert.equal(result.result.kind,'success')
+    bulk.cancel({kind:'user'})
+    return reply('cancelled')
+  })
+  bulk.followup(prompt('Abort the pending handoff.'))
+  await bulk.whenIdle()
+  assert.equal((await bulk.session.readEvents()).findLast(e=>e.type==='turn/end').data.reason.kind,'aborted')
+  queue.push(reply('recovery'))
+  await send(bulk,'Resume after cancellation.')
+  await h.sync(bulk.session)
+  assert.equal(h.win,startWindow)
+  assert.equal(queue.length,0)
+  console.log('Batch references and cancellation recovery passed.')
 }finally{
   await handle?.dispose()
   await ctx.fiber.dispose()

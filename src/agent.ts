@@ -56,9 +56,17 @@ export function apply(ctx:Context){
   ctx.on('tools/post-execute',async(exec,result,next)=>{
     const decision=await next()
     if(!exec.agent||exec.signal.aborted)return decision
-    const h=open(exec.agent)
-    await h.sync(exec.agent.session)
-    const id=h.callRef(exec.callId)
+    let id:string|undefined
+    try {
+      const h=open(exec.agent)
+      await h.sync(exec.agent.session)
+      id=h.callRef(exec.callId)
+    } catch {
+      // A storage error must never hide a successful tool outcome. The next pre-step
+      // retries indexing before making any destructive change to the model view.
+      ctx.logger.warn('Token Budget 索引暂不可写，保留工具原始结果。')
+      return decision
+    }
     if(!id||decision.kind!=='accept'||decision.value!==undefined)return decision
     const content=decision.content??result.content
     return {...decision,content:[{type:'text' as const,text:'[ref:'+id+']'},...content]}
@@ -90,8 +98,19 @@ export function apply(ctx:Context){
   ctx.on('agent/turn-stopping',async({agent,signal})=>{
     const c=controls.get(agent)
     // A manual request can arrive during the last streamed response. Never wake an idle agent.
-    if(c?.pending&&!c.prompted&&!signal.aborted)
+    if(!c||signal.aborted)return
+    if(c.prompted){
+      // The model may finish with plain text instead of calling new_context. Commit locally
+      // without another generation or restarting the completed task.
+      const history=open(agent)
+      await history.sync(agent.session)
+      const previous=history.win
+      await rebuild({agent,history,meter:ctx.tokenMeter,settings:svc.settings(),signal,transfer:history.lastTransfer?.data})
+      c.clear()
+      if(previous!==history.win)await ctx.sessions.flush(agent.session)
+    }else if(c.pending){
       agent.steer(notice('manual','User requested a local context handoff at this boundary.'))
+    }
   })
   ctx.on('agent/pre-step',async({agent,signal,messages},next):Promise<PreStepDecision>=>{
     const s=agent.session,c=get(agent),h=open(agent)
@@ -109,7 +128,7 @@ export function apply(ctx:Context){
     if(action==='model'||action==='missed'||action==='limit'){
       const out=await rebuild({agent,history:h,meter:ctx.tokenMeter,settings,signal,transfer,pendingTokens:pending})
       c.clear()
-      if(!out&&action==='limit')throw new Error('达到上下文上限，无法安全换窗。请检查预算或缩短输入。')
+      if(!out&&(action==='limit'||action==='missed'&&b.working_remaining===0))throw new Error('达到上下文上限，无法安全换窗。请检查预算或缩短输入。')
       if(out){
         await ctx.sessions.flush(s)
         if(out.skipped.length)notices.push(notice('trim','Available by history lookup only: '+out.skipped.slice(0,20).join(', ')))

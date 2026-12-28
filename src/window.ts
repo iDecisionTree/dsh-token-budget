@@ -114,7 +114,10 @@ export async function rebuild(req:Request){
     if(e.type==='system/message'||(e.type==='user/message'&&e.data.source.kind==='user'))start++
     else break
   }
-  if(start>=seqs.length)return null
+  if(start>=seqs.length){
+    if(measured.totalTokens+(req.pendingTokens??0)>limit)throw Error('必要内容已超过初始上限，请调整设置。原会话保持不变。')
+    return null
+  }
   const prefix=new Set<number>(seqs.slice(0,start))
   const replaced=seqs.slice(start)
   ensurePaired(log,replaced)
@@ -126,7 +129,7 @@ export async function rebuild(req:Request){
     const event=log[seq]
     if(event.type==='assistant/message'){
       const item=history.byEvent(seq)
-      if(item&&recent.filter(x=>x.kind==='assistant').length<2)recent.push({...item,body:excerpt(item.body,1800)})
+      if(item&&!event.data.message.content.some(b=>b.type==='tool-call'&&b.name==='new_context')&&recent.filter(x=>x.kind==='assistant').length<2)recent.push({...item,body:excerpt(item.body,1800)})
       unread=false
       if(recent.filter(x=>x.kind==='assistant').length===2)break
     }
@@ -142,16 +145,24 @@ export async function rebuild(req:Request){
   const original=nodes.slice(start).reduce((n,r)=>n+r.tokens,0)
   // Price the retained prefix and tool schemas; don't charge discarded CJK estimate error again.
   const header=s.requestHeader()
-  const schemas=Math.ceil(JSON.stringify(header?.tools??[]).length/4)
+  const schemas=header?.tools?.length?Math.ceil(Buffer.byteLength(JSON.stringify(header.tools))/3)+4:0
   const systemUpdates=nodes.slice(start).filter(n=>log[n.seq].type==='system/message').reduce((n,r)=>n+r.tokens,0)
-  const fixed=measured.surfaceTokens-original+schemas+systemUpdates+(req.pendingTokens??0)
+  // The host's four-characters-per-token fallback underprices CJK. Reserve extra
+  // headroom for static non-ASCII text without disturbing the original prefix.
+  const prefixExtra=nodes.slice(0,start).reduce((sum,n)=>{
+    const e=log[n.seq]
+    const blocks=e.type==='system/message'?e.data.message.content:e.type==='user/message'?e.data.content:[]
+    const quoted=blocks.map(b=>b.type==='text'?b.text:'').join('')
+    return sum+Math.max(0,Math.ceil(Buffer.byteLength(quoted)/3)-n.tokens)
+  },0)
+  const fixed=measured.surfaceTokens-original+schemas+systemUpdates+prefixExtra+(req.pendingTokens??0)
   const out=frame({
     fixed,limit,win:history.win+1,users,transfer,notes:history.notes(),recent,
     lookup:id=>history.find(id),
     cost:t=>Math.max(meter.estimateMessage(message(t)),Math.ceil(Buffer.byteLength(t)/3)),
   })
   const checkpoint=message(out.text)
-  if(meter.estimateMessage(checkpoint)>=original&&!transfer)return null
+  if(meter.estimateMessage(checkpoint)>=original&&!transfer&&measured.totalTokens<=limit)return null
   const span={start:replaced[0],end:replaced.at(-1)!}
   const ids={compactionId,...command?{sourceCommandId:command}:{}}
   const marker={...ids,turn:history.turn}

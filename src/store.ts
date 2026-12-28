@@ -54,7 +54,7 @@ function database(file:string){
   try {
     db.exec("PRAGMA busy_timeout=4000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY;")
     db.exec("CREATE TABLE IF NOT EXISTS events(rowid INTEGER PRIMARY KEY, id TEXT UNIQUE, win INTEGER, seq INTEGER, kind TEXT, name TEXT, body TEXT);"+
-      "CREATE INDEX IF NOT EXISTS history_window ON events(win,seq);"+
+      "CREATE INDEX IF NOT EXISTS history_window ON events(win,seq);CREATE INDEX IF NOT EXISTS event_seq ON events(seq);"+
       "CREATE VIRTUAL TABLE IF NOT EXISTS history_fts USING fts5(body, content='events',content_rowid='rowid',tokenize='trigram');"+
       "CREATE TABLE IF NOT EXISTS note_versions(id TEXT, version INTEGER, seq INTEGER, note TEXT, PRIMARY KEY(id,version));"+
       "CREATE TABLE IF NOT EXISTS windows(win INTEGER PRIMARY KEY,seq INTEGER,base INTEGER,origin TEXT);"+
@@ -76,6 +76,9 @@ export class History {
   private closed=false
   win=1
   base=0
+  private openingTools=0
+  private openingSystem=0
+  private firstRequestDone=false
   warned=0
   turn:number|null=null
   untagged:string[]=[]
@@ -111,12 +114,13 @@ export class History {
   }
   private ingest(batch:readonly SessionEvent[]){
     const db=this.db
+    if(this.initialized&&batch.every(e=>!['request/header','system/message','tool/call','tool/result','user/message','assistant/message','turn/start','turn/end','session/end-seed','compaction/start','compaction/end'].includes(e.type))){this.position+=batch.length;return}
     db.exec('BEGIN IMMEDIATE')
     try{
       // Reconstruct on first open, including after interrupted writes and fork/rewind.
       if(!this.initialized){
         db.exec("INSERT INTO history_fts(history_fts) VALUES('delete-all'); DELETE FROM events; DELETE FROM windows; DELETE FROM note_versions; DELETE FROM refs;")
-        this.win=1;this.base=0;this.turn=null;this.warned=0;this.locked=false;this.lastTransfer=undefined
+        this.win=1;this.base=0;this.openingTools=this.openingSystem=0;this.firstRequestDone=false;this.turn=null;this.warned=0;this.locked=false;this.lastTransfer=undefined
         this.lastCheckpoint=-1
         this.untagged=[];this.pending.clear()
       }
@@ -129,6 +133,19 @@ export class History {
       for(const e of batch){
         const seq=e.seq, eid=ref(this.win,seq)
         switch(e.type){
+          case 'request/header':
+            if(!this.firstRequestDone&&this.win===1){
+              const tools=e.data.header.tools
+              this.openingTools=tools?.length?Math.ceil(JSON.stringify(tools).length/4)+4:0
+              this.base=this.openingSystem+this.openingTools
+            }
+            break
+          case 'system/message':
+            if(!this.firstRequestDone&&this.win===1){
+              this.openingSystem+=Math.ceil(plain(e.data.message.content).length/4)
+              this.base=this.openingSystem+this.openingTools
+            }
+            break
           case 'turn/start': this.turn=e.data.turn;this.lastTransfer=undefined;break
           case 'turn/end': this.turn=null;this.lastTransfer=undefined;break
           case 'session/end-seed': this.locked=false;this.lastTransfer=undefined;break
@@ -140,7 +157,7 @@ export class History {
               // Derive the cursor from the replacement itself, never from a speculative summary.
               this.untagged=[];this.win++;this.warned=0;this.lastTransfer=undefined;this.lastCheckpoint=seq
               const header=/^<tb-window base="(\d+)">/.exec(body)
-              this.base=header?Number(header[1]):0
+              this.base=header?Number(header[1]):this.openingSystem+this.openingTools+Math.ceil(body.length/4)
               db.prepare('INSERT INTO windows VALUES(?,?,?,?)').run(this.win,seq,this.base,header?'local':'compact')
               add(ref(this.win,seq),seq,'handoff',body)
             } else if(m.source.kind==='user')add(eid,seq,'user',body)
@@ -151,6 +168,7 @@ export class History {
             break
           }
           case 'assistant/message':{
+            this.firstRequestDone=true
             this.untagged=[]
             const body=plain(e.data.message.content)
             if(body)add(eid,seq,'assistant',body)
