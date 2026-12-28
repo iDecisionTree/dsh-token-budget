@@ -4,7 +4,7 @@ import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import { useState, useSyncExternalStore } from 'react'
-import { defaults, invalid, type Settings } from './policy.ts'
+import { defaults, invalid, K, workLimits, type Settings } from './policy.ts'
 
 const css =
   '.tb-page{color:var(--dsw-alias-label-primary);font:inherit;max-width:690px;margin-inline:auto;padding:8px 2px 24px;font-variant-numeric:tabular-nums}' +
@@ -41,7 +41,7 @@ const text = {
     saving: '正在保存',
     error: '保存失败或设置已更新，请撤销并重试。',
     readonly: '当前配置只读',
-    skip: '已到交接阶段时跳过',
+    basis: '按扣除交接缓冲区后的可工作额度计算，任一项先到就提醒。',
     wait: '加载设置中…',
   },
   en: {
@@ -67,7 +67,7 @@ const text = {
     saving: 'Saving',
     error: 'Settings changed or save failed. Discard and retry.',
     readonly: 'Read-only settings',
-    skip: 'Skipped during handoff',
+    basis: 'Percentages exclude the reserve. The first limit reached triggers the reminder.',
     wait: 'Loading settings…',
   },
 }
@@ -117,19 +117,18 @@ function Panel({ form, t }: { form: ConfigForm<Settings>; t: (k: Key) => string 
       report('error')
     }
   }
-  const threshold = (p: number) =>
+  const limits = workLimits(s)
+  const threshold = (p: typeof limits.first) =>
     error
       ? '—'
-      : (growth * p) / 100 >= growth - margin
-        ? t('skip')
-        : t('overall') +
-          ' ' +
-          Number(((total * p) / 100).toFixed(2)) +
-          'K ' +
-          t('or') +
-          ' ' +
-          Number(((growth * p) / 100).toFixed(2)) +
-          'K'
+      : t('overall') +
+        ' ' +
+        Number((p.context / K).toFixed(2)) +
+        'K ' +
+        t('or') +
+        ' ' +
+        Number((p.window / K).toFixed(2)) +
+        'K'
   const field = (k: Field, hint: string, unit = 'K') => (
     <label>
       <span>
@@ -192,8 +191,9 @@ function Panel({ form, t }: { form: ConfigForm<Settings>; t: (k: Key) => string 
         <summary>
           {t('reminders')}　{error ? '' : first + '% · ' + second + '%'}
         </summary>
-        {field('first', threshold(first), '%')}
-        {field('second', threshold(second), '%')}
+        <small>{t('basis')}</small>
+        {field('first', threshold(limits.first), '%')}
+        {field('second', threshold(limits.second), '%')}
       </details>
       {(error || status === 'error') && <div role="alert">{error ?? t('error')}</div>}
       <footer>

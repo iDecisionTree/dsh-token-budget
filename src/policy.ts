@@ -1,5 +1,5 @@
 export const K = 1024
-export const defaults = { total: 512, growth: 384, margin: 32, first: 75, second: 85 }
+export const defaults = { total: 512, growth: 384, margin: 64, first: 75, second: 85 }
 export type Settings = typeof defaults
 
 export function invalid(s: Settings): string | undefined {
@@ -15,6 +15,18 @@ export function invalid(s: Settings): string | undefined {
 export type Stage = 'normal' | 'notes' | 'prepare' | 'handoff' | 'force'
 export const stages: Stage[] = ['normal', 'notes', 'prepare', 'handoff', 'force']
 
+/** The reminder percentages apply to work only. Return exact whole-token thresholds. */
+export function workLimits(s: Settings, capacity = Infinity) {
+  const total = Math.min(s.total * K, capacity)
+  const growth = s.growth * K
+  const margin = s.margin * K
+  const at = (pct: number) => ({
+    context: Math.ceil((Math.max(0, total - margin) * pct) / 100),
+    window: Math.ceil(((growth - margin) * pct) / 100),
+  })
+  return { first: at(s.first), second: at(s.second), handoff: at(100) }
+}
+
 /** Pressure is the size of ONE request. Cached input occupies the same space. */
 export function budget(s: Settings, used: number, base: number, capacity = Infinity) {
   const problem = invalid(s)
@@ -24,15 +36,16 @@ export function budget(s: Settings, used: number, base: number, capacity = Infin
     growth = s.growth * K
   const margin = s.margin * K
   const remaining = Math.max(0, Math.min(total - used, growth - delta))
-  const pressure = Math.max(used / total, delta / growth) * 100
+  const thresholds = workLimits(s, capacity)
+  const reached = (t: typeof thresholds.first) => used >= t.context || delta >= t.window
   const stage: Stage =
     remaining <= 0
       ? 'force'
       : remaining <= margin
         ? 'handoff'
-        : pressure >= s.second
+        : reached(thresholds.second)
           ? 'prepare'
-          : pressure >= s.first
+          : reached(thresholds.first)
             ? 'notes'
             : 'normal'
   return {
@@ -42,6 +55,7 @@ export function budget(s: Settings, used: number, base: number, capacity = Infin
     remaining,
     working_remaining: Math.max(0, remaining - margin),
     handoff_buffer: margin,
+    thresholds,
     stage,
   }
 }
@@ -59,6 +73,54 @@ export interface Handoff {
 export type Transfer = { handoff: Handoff; keep?: Keep[] }
 export type Reason = 'manual' | 'model' | 'limit' | 'missed'
 export const rank = { high: 3, medium: 2, low: 1 }
+
+/** Older callers can put keep inside handoff. Never leave that copy in the summary. */
+export function normalizeTransfer(value: Transfer): Transfer & { keep: Keep[] } {
+  const { handoff, keep } = value
+  if (
+    !handoff ||
+    typeof handoff.progress !== 'string' ||
+    !handoff.progress.trim() ||
+    typeof handoff.next_step !== 'string' ||
+    !handoff.next_step.trim() ||
+    (handoff.warnings !== undefined &&
+      (!Array.isArray(handoff.warnings) || handoff.warnings.some((x) => typeof x !== 'string')))
+  )
+    throw new Error(
+      'Provide progress and next_step as non-empty strings and warnings as a list of strings.',
+    )
+  const { progress, next_step, warnings } = handoff
+  const summary = { progress, next_step, ...(warnings === undefined ? {} : { warnings }) }
+  if (JSON.stringify(summary).length > 14000) throw new Error('Shorten the handoff to 14000 characters.')
+  const chosen = new Map<string, Keep>()
+  for (const list of [keep, (handoff as Handoff & { keep?: Keep[] }).keep]) {
+    if (list === undefined) continue
+    if (!Array.isArray(list) || list.length > 64)
+      throw new Error('keep must be an array of up to 64 references.')
+    for (const entry of list) {
+      if (
+        !entry ||
+        typeof entry.id !== 'string' ||
+        !entry.id.trim() ||
+        typeof entry.priority !== 'string' ||
+        !Object.hasOwn(rank, entry.priority) ||
+        (entry.mode !== undefined && entry.mode !== 'full' && entry.mode !== 'auto')
+      )
+        throw new Error(
+          'Invalid keep entry. Supply id, priority (high, medium or low) and optional mode (auto or full).',
+        )
+      const { id, priority, mode } = entry as Keep
+      const prev = chosen.get(id)
+      chosen.set(id, {
+        id,
+        priority: prev && rank[prev.priority] > rank[priority] ? prev.priority : priority,
+        ...(mode === 'full' || prev?.mode === 'full' ? { mode: 'full' as const } : {}),
+      })
+    }
+  }
+  if (chosen.size > 64) throw new Error('Choose at most 64 distinct history references in total.')
+  return { handoff: summary, keep: [...chosen.values()] }
+}
 export const short = (text: string, n: number) => (text.length <= n ? text : text.slice(0, n) + '…')
 export function excerpt(text: string, limit: number) {
   if (text.length <= limit) return text

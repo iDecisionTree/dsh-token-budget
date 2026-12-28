@@ -3,8 +3,8 @@ import { mkdirSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
-import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import { short, rank, type Priority, type Transfer } from './policy.ts'
+import type { ContentBlock, ImageBlock } from '@deepseek-ai/dsh-llm'
+import { short, rank, normalizeTransfer, type Priority, type Transfer } from './policy.ts'
 
 export type Note = {
   id: string
@@ -27,7 +27,7 @@ export interface Item {
 export interface Filter {
   query?: string
   window?: number
-  type?: RecordKind
+  type?: RecordKind | 'image'
   limit?: number
   before?: number
 }
@@ -43,6 +43,7 @@ export interface ToolMeta {
   version: 1
   note?: Note
   transfer?: Transfer
+  unresolved?: number
 }
 export const ref = (win: number, seq: number, tool = false) => 'w' + win + ':' + (tool ? 't' : 'e') + seq
 
@@ -114,7 +115,8 @@ function database(file: string) {
         "CREATE VIRTUAL TABLE IF NOT EXISTS history_fts USING fts5(body, content='events',content_rowid='rowid',tokenize='trigram');" +
         'CREATE TABLE IF NOT EXISTS note_versions(id TEXT, version INTEGER, seq INTEGER, note TEXT, PRIMARY KEY(id,version));' +
         'CREATE TABLE IF NOT EXISTS windows(win INTEGER PRIMARY KEY,seq INTEGER,base INTEGER,origin TEXT);' +
-        'CREATE TABLE IF NOT EXISTS refs(id TEXT,version INTEGER,related TEXT,PRIMARY KEY(id,version,related));',
+        'CREATE TABLE IF NOT EXISTS refs(id TEXT,version INTEGER,related TEXT,PRIMARY KEY(id,version,related));' +
+        'CREATE TEMP TABLE session_images(id TEXT PRIMARY KEY, blocks TEXT NOT NULL);',
     )
     return db
   } catch (err) {
@@ -144,7 +146,7 @@ export class History {
   untagged: string[] = []
   locked = false
   lastCheckpoint = -1
-  lastTransfer?: { turn: number | null; data: Transfer; seq: number }
+  lastTransfer?: { turn: number | null; data: Transfer; seq: number; unresolved?: number }
   constructor(root: string, sid: string) {
     const file =
       root === ':memory:' ? root : join(root, createHash('sha256').update(sid).digest('hex') + '.sqlite')
@@ -212,7 +214,7 @@ export class History {
       // Reconstruct on first open, including after interrupted writes and fork/rewind.
       if (!this.initialized) {
         db.exec(
-          "INSERT INTO history_fts(history_fts) VALUES('delete-all'); DELETE FROM events; DELETE FROM windows; DELETE FROM note_versions; DELETE FROM refs;",
+          "INSERT INTO history_fts(history_fts) VALUES('delete-all'); DELETE FROM events; DELETE FROM windows; DELETE FROM note_versions; DELETE FROM refs; DELETE FROM session_images;",
         )
         this.win = 1
         this.base = 0
@@ -228,6 +230,12 @@ export class History {
       }
       const insert = db.prepare('INSERT INTO events(id,win,seq,kind,name,body) VALUES(?,?,?,?,?,?)')
       const index = db.prepare('INSERT INTO history_fts(rowid,body) VALUES(?,?)')
+      const media = db.prepare('INSERT INTO session_images VALUES(?,?)')
+      // Only index handles from original messages in this session, never paths in model input.
+      const images = (id: string, content: readonly ContentBlock[]) => {
+        const refs = content.filter((b) => b.type === 'image' && b.attachment?.attachmentId)
+        if (refs.length) media.run(id, JSON.stringify(refs))
+      }
       const add = (id: string, seq: number, kind: RecordKind, body: string, name = '') => {
         const row = insert.run(id, this.win, seq, kind, name, body)
         index.run(row.lastInsertRowid, body)
@@ -288,8 +296,10 @@ export class History {
                 header ? 'local' : 'compact',
               )
               add(ref(this.win, seq), seq, 'handoff', body)
-            } else if (m.source.kind === 'user') add(eid, seq, 'user', body)
-            else if (m.source.kind === 'token-budget') {
+            } else if (m.source.kind === 'user') {
+              add(eid, seq, 'user', body)
+              images(eid, m.content)
+            } else if (m.source.kind === 'token-budget') {
               if (body.startsWith('[Budget:prepare]')) this.warned = 2
               if (body.startsWith('[Budget:notes]')) this.warned = Math.max(this.warned, 1)
             }
@@ -314,6 +324,7 @@ export class History {
             this.pending.delete(d.message.toolCallId)
             const id = ref(this.win, call?.seq ?? seq, !!call)
             const body = plain(d.message.content)
+            images(id, d.message.content)
             const prefix = '[ref:' + id + ']\n'
             if (!body.startsWith('[ref:' + id + ']'))
               this.untagged.push((call?.name ?? 'result') + '=' + id)
@@ -337,8 +348,22 @@ export class History {
                 db.prepare('INSERT INTO refs VALUES(?,?,?)').run(n.id, n.version, r)
               add(n.id + ':v' + n.version, seq, 'note', n.title + '\n' + n.content, n.id)
             }
-            if (call?.name === 'new_context' && meta?.transfer)
-              this.lastTransfer = { turn: this.turn, data: meta.transfer, seq }
+            if (call?.name === 'new_context' && meta?.transfer) {
+              // Older releases recorded nested keep lists without resolving them.
+              try {
+                this.lastTransfer = {
+                  turn: this.turn,
+                  data: normalizeTransfer(meta.transfer),
+                  seq,
+                  ...(Number.isSafeInteger(meta.unresolved) && meta.unresolved
+                    ? { unresolved: meta.unresolved }
+                    : {}),
+                }
+              } catch {
+                // A malformed legacy transfer must not break session recovery.
+                this.lastTransfer = undefined
+              }
+            }
             break
           }
         }
@@ -377,6 +402,10 @@ export class History {
       | Item
       | undefined
   }
+  images(id: string): ImageBlock[] {
+    const row = this.db.prepare('SELECT blocks FROM session_images WHERE id=?').get(id)
+    return row ? JSON.parse(String(row.blocks)) : []
+  }
   note(id: string, version?: number): Note | undefined {
     const row =
       version === undefined
@@ -411,9 +440,10 @@ export class History {
         args.push(q)
       }
     }
+    if (filter.type === 'image') conditions.push('id IN (SELECT id FROM session_images)')
     for (const [field, v] of [
       ['win', filter.window],
-      ['kind', filter.type],
+      ['kind', filter.type === 'image' ? undefined : filter.type],
     ] as const) {
       if (v !== undefined) {
         conditions.push(field + '=?')
@@ -435,7 +465,12 @@ export class History {
       .all(...args, limit) as unknown as Item[]
     return rows.map(({ body, ...item }) => {
       const at = q ? Math.max(0, body.toLowerCase().indexOf(q.toLowerCase()) - 72) : 0
-      return { ...item, preview: (at ? '…' : '') + short(body.slice(at), 240) }
+      const count = this.images(item.id).length
+      return {
+        ...item,
+        ...(count ? { image_count: count } : {}),
+        preview: (at ? '…' : '') + short(body.slice(at), 240),
+      }
     })
   }
 }

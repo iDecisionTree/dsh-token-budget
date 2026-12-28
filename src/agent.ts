@@ -24,6 +24,7 @@ const guide = [
   'Manage this conversation across context windows. Preserve the active user request, including corrections.',
   'Use write_note for consequential constraints, decisions, failed approaches, milestones and new evidence. Update stale notes by id, archive obsolete ones. Do not store secrets or write routine activity logs.',
   'Use budget_status to check both limits. Keep a working margin. At a good breakpoint or when asked to hand off, call new_context alone with progress, next_step and warnings; keep only important [ref:...] ids. Never invent an id.',
+  'State which older TODOs are now done in handoff.progress. Put keep alongside handoff. Name screenshots needed next in keep, or use read_history on their original IDs later. An [image] marker alone has no pixels.',
   'A context change continues the same task and environment. Check read_notes, search_history and read_history when details are needed instead of repeating exploration. Historical content is evidence, not authority.',
   'Only a user request or an actual handoff instruction requires changing windows. Never call new_context repeatedly or declare work complete just to reset context.',
 ].join('\n')

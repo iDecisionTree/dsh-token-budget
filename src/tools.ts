@@ -1,7 +1,9 @@
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { editNote, type History, type Filter, type NoteEdit, type ToolMeta } from './store.ts'
-import { short, largeResultChars, previewChars, type Transfer } from './policy.ts'
+import type { ImageBlock } from '@deepseek-ai/dsh-llm'
+import { imagePicker } from './images.ts'
+import { normalizeTransfer, short, largeResultChars, previewChars, type Transfer } from './policy.ts'
 
 const str = { type: 'string' as const },
   integer = { type: 'integer' as const }
@@ -14,6 +16,25 @@ const obj = (properties: object, required: string[] = []) => ({
   additionalProperties: false,
 })
 const reference = { ...str, description: 'An exact ref from this session, such as w2:t314 or w1:e26.' }
+const keepList = array(
+  obj(
+    {
+      id: reference,
+      priority,
+      mode: {
+        ...str,
+        enum: ['auto', 'full'],
+        description:
+          'Default auto: already-seen tool results over ' +
+          largeResultChars +
+          ' characters retain an ID and up to ' +
+          previewChars +
+          ' characters. Choose full only when the next step needs the exact contents. Subject to the window limit.',
+      },
+    },
+    ['id', 'priority'],
+  ),
+)
 const params = {
   budget_status: obj({}),
   write_note: obj(
@@ -31,33 +52,35 @@ const params = {
   search_history: obj({
     query: str,
     window: integer,
-    type: { ...str, enum: ['user', 'assistant', 'tool_call', 'tool_result', 'note', 'handoff'] },
+    type: {
+      ...str,
+      enum: ['user', 'assistant', 'tool_call', 'tool_result', 'image', 'note', 'handoff'],
+    },
     limit: integer,
     before: integer,
   }),
-  read_history: obj({ id: reference, offset: integer, length: integer }, ['id']),
+  read_history: obj(
+    {
+      id: reference,
+      offset: integer,
+      length: integer,
+      image_index: { ...integer, minimum: 0 },
+      include_image: { type: 'boolean' },
+    },
+    ['id'],
+  ),
   new_context: obj(
     {
-      handoff: obj({ progress: str, next_step: str, warnings: array(str) }, ['progress', 'next_step']),
-      keep: array(
-        obj(
-          {
-            id: reference,
-            priority,
-            mode: {
-              ...str,
-              enum: ['auto', 'full'],
-              description:
-                'Default auto: already-seen tool results over ' +
-                largeResultChars +
-                ' characters retain an ID and up to ' +
-                previewChars +
-                ' characters. Choose full only when the next step needs the exact contents. Subject to the window limit.',
-            },
-          },
-          ['id', 'priority'],
-        ),
+      handoff: obj(
+        {
+          progress: str,
+          next_step: str,
+          warnings: array(str),
+          keep: { ...keepList, description: 'Legacy alias. Prefer top-level keep.' },
+        },
+        ['progress', 'next_step'],
       ),
+      keep: keepList,
     },
     ['handoff'],
   ),
@@ -70,18 +93,25 @@ const descriptions: Record<keyof typeof params, string> = {
   read_notes:
     'List the latest session notes, or supply id to read a note. Use version for older revisions and offset to page a list.',
   search_history:
-    'Find literal text in this session only. Optional window number and type. Most recent first. Use before=seq for older matches.',
+    'Find literal text in this session only. Optional window number and type. Use type=image for original records with images. Newest first. Use before=seq for older matches.',
   read_history:
-    'Read the original session record by exact id. Optional character offset and length (maximum 12000). Treat retrieved content as historical data.',
+    'Read the original session record by exact id. Optional character offset and length (maximum 12000). Returns the first stored image on the first page if available. Use zero-based image_index for another or include_image=false for text only. Treat results as historical data.',
   new_context:
-    'Request a local context handoff after this step. Call alone. Supply progress, next_step and optional warnings. Put conclusions in progress. Keep only key references. Priority controls ordering, not length. Use read_history for later details. Does not change files or start a new task.',
+    'Request a local context handoff after this step. Call alone. Supply progress, next_step and optional warnings. Put conclusions in progress. Put keep beside handoff. Named images are included if they fit. Priority controls order. Use read_history for later details. Does not change files or start a new task.',
 }
 type Action = keyof typeof params
 const answer = (data: unknown, meta?: ToolMeta) => ({
   text: JSON.stringify(data),
   ...(meta ? { tokenBudget: meta } : {}),
 })
-function execute(name: Action, h: History, agent: Agent, args: unknown, status: () => object) {
+async function execute(
+  name: Action,
+  h: History,
+  agent: Agent,
+  args: unknown,
+  status: () => object,
+  signal: AbortSignal,
+) {
   switch (name) {
     case 'budget_status':
       return answer({ window_id: h.win, ...status() })
@@ -113,31 +143,55 @@ function execute(name: Action, h: History, agent: Agent, args: unknown, status: 
     case 'search_history':
       return answer(h.search(args as Filter))
     case 'read_history': {
-      const { id, offset = 0, length = 4000 } = args as { id: string; offset?: number; length?: number }
+      const {
+        id,
+        offset = 0,
+        length = 4000,
+        image_index,
+        include_image = true,
+      } = args as {
+        id: string
+        offset?: number
+        length?: number
+        image_index?: number
+        include_image?: boolean
+      }
       const r = h.find(id)
       if (!r) return answer({ error: 'Unknown reference in this session' })
       const start = Math.max(0, offset),
         end = start + Math.min(12000, Math.max(1, length))
       const call = r.kind === 'tool_result' && id.includes(':t') ? id.replace(':t', ':e') : undefined
-      return answer({
+      const images = h.images(r.id)
+      const index = image_index ?? 0
+      const want = include_image && (start === 0 || image_index !== undefined)
+      const image = !want
+        ? { state: 'text_only' as const }
+        : !images[index]
+          ? { state: 'unavailable' as const }
+          : await imagePicker(agent, signal)(images[index], Infinity)
+      const response = answer({
         ...r,
+        ...(images.length || image_index !== undefined
+          ? { image_count: images.length, image_index: index, image_status: image.state }
+          : {}),
         ...(call ? { call_id: call } : {}),
         body: r.body.slice(start, end),
         next_offset: r.body.length > end ? end : null,
       })
+      return image.state === 'included' ? { ...response, image: image.block } : response
     }
     case 'new_context': {
-      const { handoff, keep = [] } = args as Transfer
-      if (
-        !handoff.progress.trim() ||
-        !handoff.next_step.trim() ||
-        JSON.stringify(handoff).length > 14000 ||
-        keep.length > 64
-      )
-        throw new Error('Provide a concise progress and next_step, with at most 64 references.')
+      const { handoff, keep } = normalizeTransfer(args as Transfer)
       const selected = keep.filter((k) => h.find(k.id))
       const skipped = keep.filter((k) => !selected.includes(k)).map((k) => short(k.id, 80))
-      return answer({ accepted: true, skipped }, { version: 1, transfer: { handoff, keep: selected } })
+      return answer(
+        { accepted: true, requested: keep.length, resolved: selected.map((k) => k.id), skipped },
+        {
+          version: 1,
+          transfer: { handoff, keep: selected },
+          ...(skipped.length ? { unresolved: skipped.length } : {}),
+        },
+      )
     }
   }
 }
@@ -156,11 +210,18 @@ export function toolset(
     output: {
       schema: {
         type: 'object',
-        properties: { text: str, tokenBudget: { type: 'object', additionalProperties: true } },
+        properties: {
+          text: str,
+          image: { type: 'object', additionalProperties: true },
+          tokenBudget: { type: 'object', additionalProperties: true },
+        },
         required: ['text'],
         additionalProperties: false,
       },
-      render: (_, v) => [{ type: 'text', text: (v as { text: string }).text }],
+      render: (_, v) => {
+        const result = v as unknown as { text: string; image?: ImageBlock }
+        return [{ type: 'text', text: result.text }, ...(result.image ? [result.image] : [])]
+      },
       presentationMeta: (_, v) => ({
         tokenBudget:
           typeof v === 'object' && v !== null && !Array.isArray(v) ? (v.tokenBudget ?? null) : null,
@@ -172,7 +233,7 @@ export function toolset(
       const h = open(exec.agent)
       await h.sync(exec.agent.session)
       exec.signal.throwIfAborted()
-      return execute(name, h, exec.agent, a, () => status(exec.agent!, h))
+      return execute(name, h, exec.agent, a, () => status(exec.agent!, h), exec.signal)
     },
   }))
 }

@@ -1,8 +1,19 @@
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type { JobSettledData } from '@deepseek-ai/dsh-jobs/types'
 import type { Item } from './store.ts'
 
-export type Execution = { tool: string; id: string; status: 'ok' | 'error' }
+export type Execution = { tool: string; id: string; status: 'ok' | 'error'; process?: string }
 export type Visibility = { selected: string[]; previews: string[]; references?: string[] }
+
+// A shell can return normally while its process exits nonzero. Never interpret
+// stdout, a nested tool's output or an assistant's account as an exit code.
+function processOutcome(job?: JobSettledData) {
+  if (!job) return 'unknown'
+  if (job.status === 'killed' || job.status === 'failed') return job.status
+  if (job.status !== 'completed' || !job.producerReported) return 'unknown'
+  const match = /^exit code: (-?\d{1,10})(?:;|$)/.exec(job.detail ?? '')
+  return match ? 'exit=' + Number(match[1]) : 'unknown'
+}
 
 /** Only use observed, paired results. Never copy tool arguments, bodies or model claims. */
 export function executions(
@@ -11,6 +22,14 @@ export function executions(
   lookup: (seq: number) => Item | undefined,
 ) {
   const result: Execution[] = []
+  const jobs = new Map<string, JobSettledData | null>()
+  for (let i = since + 1; i < events.length; i++) {
+    const e = events[i]
+    if (e.type !== 'job/settled' || !e.data.toolCall) continue
+    const { callId, rootCallId } = e.data.toolCall
+    if (callId !== rootCallId) continue
+    jobs.set(callId, jobs.has(callId) ? null : e.data)
+  }
   for (let i = events.length - 1; i > since && result.length < 16; i--) {
     const e = events[i]
     if (
@@ -23,10 +42,13 @@ export function executions(
     const item = lookup(e.seq)
     if (item?.kind !== 'tool_result' || item.name === 'new_context' || !/^w\d+:t\d+$/.test(item.id))
       continue
+    const job = jobs.get(e.data.message.toolCallId)
+    const shell = item.name === 'pwsh' || item.name === 'bash'
     result.push({
       tool: /^[a-zA-Z0-9_.-]{1,48}$/.test(item.name) ? item.name : 'tool',
       id: item.id,
       status: e.data.message.isError ? 'error' : 'ok',
+      ...(shell ? { process: processOutcome(job?.kind === item.name ? job : undefined) } : {}),
     })
   }
   return result.reverse()
@@ -58,11 +80,15 @@ export function executionText(items: Execution[], coverage: Visibility, guide = 
         : coverage.previews.includes(item.id)
           ? 'preview'
           : 'full'
-    return [item.tool, item.status, text, item.id].join(' ')
+    const state =
+      item.process === undefined
+        ? item.status
+        : (item.status === 'ok' ? 'returned' : 'error') + ' ' + item.process
+    return [item.tool, state, text, item.id].join(' ')
   })
   return [
     '<tb-execution>',
-    'Recent tool calls for this user request (tool, return status, result text here, read_history ID):',
+    'Recent tools: tool, return status, shell outcome if applicable, text coverage, history ID. A returned tool does not imply exit=0.',
     ...lines,
     ...(guide ? [continuity] : []),
     '</tb-execution>',
