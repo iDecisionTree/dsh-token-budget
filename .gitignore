@@ -1,0 +1,14 @@
+node_modules/
+dist/
+lib/
+*.tgz
+*.log
+*.sqlite*
+*.db*
+*.tsbuildinfo
+.env*
+!.env.example
+.artifacts/
+.scratch/
+coverage/
+.DS_Store
