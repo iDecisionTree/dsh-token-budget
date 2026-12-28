@@ -26,6 +26,7 @@ type Selection = {
   notes: ReturnType<History['notes']>
   transfer?: Transfer
   recent: Item[]
+  preceding?: Item
   lookup: (id: string) => Item | undefined
   cost: (s: string) => number
 }
@@ -63,38 +64,39 @@ export function frame(input: Selection): Frame {
   if (used > limit) throw hardError()
   const included = new Set(users.map((u) => u.id))
   if (input.activeId) included.add(input.activeId)
-  const add = (item: Item, mandatory = false, preferPreview = false) => {
+  // Estimate serialized lines, including escapes. Reserve an ID for every unread
+  // result before one large response can use the entire initialization budget.
+  const record = (item: Item, body: string, preview = false) => {
+    const text = JSON.stringify({ id: item.id, kind: item.kind, name: item.name, preview, body })
+    return { text, size: cost(text) + 3, preview }
+  }
+  const optional = (item: Item) => {
     if (included.has(item.id)) return
-    const makeLine = (preview: boolean, body: string) =>
-      JSON.stringify({ id: item.id, kind: item.kind, name: item.name, preview, body })
-    let preview = false,
-      line = makeLine(false, item.body)
-    if (used + cost(line) + 3 > limit || (preferPreview && item.body.length > 3200)) {
-      if (!mandatory && item.kind !== 'tool_result') {
-        skipped.push(item.id)
-        return
-      }
-      preview = true
-      line = makeLine(true, excerpt(item.body, Math.max(8, Math.min(2400, limit - used - 180))))
-    }
-    let size = cost(line) + 3
-    if (used + size > limit && mandatory) {
-      line = makeLine(true, '[read_history]')
-      size = cost(line) + 3
-    }
-    if (used + size > limit) {
-      if (mandatory) throw hardError()
+    let row = record(item, item.body)
+    if (used + row.size > limit && item.kind === 'tool_result')
+      row = record(item, excerpt(item.body, Math.max(8, Math.min(2400, limit - used - 180))), true)
+    if (used + row.size > limit) {
       skipped.push(item.id)
       return
     }
-    used += size
-    if (preview) previews.push(item.id)
-    records.push(line)
+    used += row.size
+    if (row.preview) previews.push(item.id)
+    records.push(row.text)
     selected.push(item.id)
     included.add(item.id)
   }
-  // Protect unread results. history.byEvent has confirmed that every preview has a local source.
-  for (const item of input.recent.filter((r) => r.kind === 'tool_result')) add(item, true, true)
+  const unread = input.recent.flatMap((item) => {
+    if (item.kind !== 'tool_result' || included.has(item.id)) return []
+    included.add(item.id)
+    const full = record(item, item.body)
+    const ref = record(item, '[read_history]', true)
+    const row = full.size <= ref.size ? full : ref
+    used += row.size
+    const index = records.push(row.text) - 1
+    selected.push(item.id)
+    return [{ item, index, full, row, extra: full.size - row.size }]
+  })
+  if (used > limit) throw hardError()
   const items: { p: number; item: Item }[] = notes.map((n) => ({
     p: rank[n.priority],
     item: {
@@ -115,7 +117,38 @@ export function frame(input: Selection): Frame {
     items.push({ p: rank[k.priority], item })
   }
   for (const item of input.recent.filter((r) => r.kind !== 'tool_result')) items.push({ p: 2, item })
-  for (const c of items.sort((a, b) => b.p - a.p)) add(c.item)
+  items.sort((a, b) => b.p - a.p)
+  // A small preceding response can contain the question that motivated the
+  // pending reads. Keep it as quoted evidence, never as active instructions.
+  if (unread.length && input.preceding) optional(input.preceding)
+  for (const c of items) if (c.p === rank.high) optional(c.item)
+  // Spend the remaining room on complete answers first. Allocation by extra
+  // cost maximizes the number that fit, without changing their display order.
+  for (const slot of [...unread].sort((a, b) => a.extra - b.extra)) {
+    if (used + slot.extra > limit) break
+    used += slot.extra
+    slot.row = slot.full
+  }
+  let deferred = unread.filter((slot) => slot.row.preview).length
+  for (const slot of unread) {
+    if (slot.row.preview) {
+      previews.push(slot.item.id)
+      const allowance = slot.row.size + Math.floor((limit - used) / deferred--)
+      let lo = 24,
+        hi = Math.min(2400, slot.item.body.length - 1)
+      while (lo <= hi) {
+        const mid = Math.floor((lo + hi) / 2)
+        const proposed = record(slot.item, excerpt(slot.item.body, mid), true)
+        if (proposed.size <= allowance) {
+          used += proposed.size - slot.row.size
+          slot.row = proposed
+          lo = mid + 1
+        } else hi = mid - 1
+      }
+    }
+    records[slot.index] = slot.row.text
+  }
+  for (const c of items) if (c.p !== rank.high) optional(c.item)
   const initial = fixed + cost(make(limit))
   if (initial > limit) throw hardError()
   return { initial, text: make(initial), selected, previews, skipped }
@@ -202,9 +235,12 @@ export async function rebuild(req: Request) {
   const recent: Item[] = []
   // Until the next assistant reply, every tool result at the tail is unread.
   let unread = true
+  let preceding: Item | undefined
+  let assistantCount = 0
   for (const seq of replaced.slice().reverse()) {
     const event = log[seq]
     if (event.type === 'assistant/message') {
+      assistantCount++
       const item = history.byEvent(seq)
       if (
         item &&
@@ -214,6 +250,24 @@ export async function rebuild(req: Request) {
         recent.push({ ...item, body: excerpt(item.body, 1800) })
       unread = false
       if (recent.filter((x) => x.kind === 'assistant').length === 2) break
+    }
+    if (
+      event.type === 'tool/result' &&
+      assistantCount === 1 &&
+      active &&
+      seq > active.seq &&
+      !preceding &&
+      recent.some((item) => item.kind === 'tool_result')
+    ) {
+      const item = history.byEvent(seq)
+      if (
+        item &&
+        item.kind === 'tool_result' &&
+        !event.data.message.isError &&
+        item.body.length <= 2400 &&
+        item.name !== 'new_context'
+      )
+        preceding = item
     }
     if (event.type === 'tool/result' && unread) {
       const item = history.byEvent(seq)
@@ -280,6 +334,7 @@ export async function rebuild(req: Request) {
     transfer,
     notes: history.notes(),
     recent,
+    preceding,
     lookup: (id) => history.find(id),
     cost: (t) => Math.max(meter.estimateMessage(message(t)), Math.ceil(Buffer.byteLength(t) / 3)),
   })

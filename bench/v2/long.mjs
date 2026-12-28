@@ -6,7 +6,12 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import { bootFixture } from '../../scripts/harness.mjs'
 import { scenario, grade, parse } from '../tasks.mjs'
 import { getText } from './freeze.mjs'
-import { read, log, measure, live, spend } from './ledger.mjs'
+const growthFlag = process.argv.find((s) => s.startsWith('--growth='))
+const growth = growthFlag ? Number(growthFlag.slice(9)) : 384
+assert.ok([256, 320, 384].includes(growth))
+const { read, log, measure, live, spend } = await import(
+  growthFlag ? '../v3/ledger.mjs' : './ledger.mjs'
+)
 
 const key = process.argv[2]
 const attempt = Number(process.argv.slice(3).find((a) => !a.startsWith('--')) ?? 1)
@@ -32,7 +37,11 @@ if (!live) {
   console.log(key, task.digest, task.stages.length, code)
   process.exit(0)
 }
-const { ctx, work, start } = await bootFixture({ live, contextWindow: 524288 })
+const { ctx, work, start } = await bootFixture({
+  live,
+  contextWindow: 524288,
+  settings: growthFlag ? { growth } : undefined,
+})
 let handle,
   stage,
   turn,
@@ -56,7 +65,7 @@ const release = measure(ctx, (opts) => {
 try {
   assert.equal((await ctx.llm.resolveModelInfo(provider, model)).context.contextWindow, 524288)
   const settings = ctx.tokenBudget.settings()
-  assert.deepEqual([settings.total, settings.growth, settings.margin], [512, 384, 32])
+  assert.deepEqual([settings.total, settings.growth, settings.margin], [512, growth, 32])
   for (const [name, s] of Object.entries(task.files)) {
     assert.equal(name, basename(name))
     assert.ok(Buffer.byteLength(s) < 50000)
@@ -88,7 +97,11 @@ try {
     },
     { prepend: true },
   )
-  for (arm of key === 'B' ? ['candidate', 'standard'] : ['standard', 'candidate']) {
+  for (arm of growthFlag
+    ? ['g' + growth]
+    : key === 'B'
+      ? ['candidate', 'standard']
+      : ['standard', 'candidate']) {
     const preset = arm === 'standard' ? 'standard' : 'token-budget'
     const done = read('stages.jsonl').filter(
       (r) => r.key === key && r.arm === arm && (r.attempt ?? 1) === attempt,
@@ -110,7 +123,7 @@ try {
     n = 0
     handle = await start(preset, provider)
     const agent = handle.agent
-    assert.equal(!!ctx.tools.get('new_context', agent), arm === 'candidate')
+    assert.equal(!!ctx.tools.get('new_context', agent), arm !== 'standard')
     log('setup.jsonl', {
       attempt,
       key,
@@ -120,7 +133,7 @@ try {
       code,
       contextWindow: 524288,
       digest: task.digest,
-      settings: arm === 'candidate' ? settings : null,
+      settings: arm !== 'standard' ? settings : null,
     })
     let offset = agent.session.seq
     for (stage of task.stages) {
@@ -163,6 +176,9 @@ try {
             currentBlock:
               local && e.data.summary.some((b) => b.type === 'text' && b.text === stage.prompt),
             currentQuote: local && summary.includes(JSON.stringify(stage.prompt)),
+            ...(growthFlag
+              ? { completeTargets: stage.files.filter((f) => summary.includes(task.targets[f])).length }
+              : {}),
             openingReplaced: local && summary.includes(JSON.stringify(task.stages[0].prompt)),
           }
         })

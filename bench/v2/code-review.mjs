@@ -6,14 +6,27 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import { bootFixture } from '../../scripts/harness.mjs'
 import { getText } from './freeze.mjs'
 import { repository, brief } from './repository.mjs'
-import { measure, live, log, read } from './ledger.mjs'
+const trial = process.argv.find((s) => s.startsWith('--trial='))?.slice(8)
+if (trial) assert.ok(['standard', 'v011', 'g256', 'g320', 'g384'].includes(trial))
+const growth = trial?.startsWith('g') ? Number(trial.slice(1)) : 384
+const { measure, live, log, read } = await import(trial ? '../v3/ledger.mjs' : './ledger.mjs')
 import { parse } from '../tasks.mjs'
 const task = repository()
 const { files, stages } = task
 const code = createHash('sha256')
   .update(readFileSync(new URL('../../lib/agent.js', import.meta.url)))
   .digest('hex')
-const { ctx, start, work } = await bootFixture({ live, contextWindow: 524288 })
+const prior = JSON.parse(readFileSync(new URL('./results/evidence.json', import.meta.url)))
+if (trial) {
+  assert.equal(task.digest, prior.manifest.digest)
+  if (trial === 'v011') assert.equal(code, prior.code[0].code)
+  if (trial.startsWith('g')) assert.notEqual(code, prior.code[0].code)
+}
+const { ctx, start, work } = await bootFixture({
+  live,
+  contextWindow: 524288,
+  settings: trial ? { growth } : undefined,
+})
 const provider = 'deepseek-official',
   model = 'deepseek-flash'
 const allowed = new Set(Object.keys(files).map((n) => resolve(work, n)))
@@ -54,7 +67,7 @@ try {
     assert.equal((await ctx.llm.resolveModelInfo(provider, model)).context.contextWindow, 524288)
     assert.deepEqual(ctx.tokenBudget.settings(), {
       total: 512,
-      growth: 384,
+      growth,
       margin: 32,
       first: 75,
       second: 85,
@@ -187,19 +200,19 @@ try {
       { prepend: true },
     )
   }
-  for (arm of ['candidate', 'standard']) {
+  for (arm of trial ? [trial] : ['candidate', 'standard']) {
     if (live && read('code.jsonl').some((r) => r.arm === arm)) continue
     assert.ok(!live || !read('requests.jsonl').some((r) => r.key === 'codex' && r.arm === arm))
     n = 0
     rows = []
     actions = []
     handle = await start(
-      arm === 'candidate' ? 'token-budget' : 'standard',
+      arm === 'standard' ? 'standard' : 'token-budget',
       live ? provider : 'tb-fixture',
     )
     const agent = handle.agent
     assert.ok(ctx.tools.get('submit_review', agent))
-    assert.equal(Boolean(ctx.tools.get('new_context', agent)), arm === 'candidate')
+    assert.equal(Boolean(ctx.tools.get('new_context', agent)), arm !== 'standard')
     const startTime = performance.now()
     deadline = setTimeout(() => agent.cancel({ kind: 'user' }), 1000000)
     agent.followup(
@@ -230,6 +243,23 @@ try {
               : 'handoff'
             : 'native',
         seq: e.seq,
+        ...(trial
+          ? {
+              results: getText({ content: e.data.summary })
+                .split('\n')
+                .filter((line) => line.startsWith('{"id":'))
+                .flatMap((line) => {
+                  try {
+                    const o = JSON.parse(line)
+                    return o.kind === 'tool_result'
+                      ? [{ id: o.id, name: o.name, preview: o.preview, chars: o.body.length }]
+                      : []
+                  } catch {
+                    return []
+                  }
+                }),
+            }
+          : {}),
         active: e.data.summary.some((b) => b.type === 'text' && b.text === prompt),
       }))
     const turn = events.findLast((e) => e.type === 'turn/end')?.data.reason
@@ -239,6 +269,12 @@ try {
     const count = Number(text.match(/"count"\s*:\s*(\d+)/)?.[1])
     const r = {
       arm,
+      ...(trial
+        ? {
+            growth: arm === 'standard' ? null : growth,
+            initial: arm === 'standard' ? null : 512 - growth,
+          }
+        : {}),
       code,
       digest: task.digest,
       promptHash: createHash('sha256').update(prompt).digest('hex'),
@@ -258,6 +294,7 @@ try {
     console.log('End', JSON.stringify({ ...r, actions: actions.length, complete: complete.length }))
     if (live) {
       log('code.jsonl', r)
+      if (trial) log('sources.jsonl', { arm, work: basename(work), id: agent.session.id })
       assert.equal(r.cap, 524288)
       assert.ok(['completed', 'max-tokens'].includes(r.ended), 'Repo run interrupted')
     } else {
