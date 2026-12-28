@@ -262,7 +262,12 @@ try {
   assert.ok(checkpoints.every((e) => e.data.summary[0].text.length < 12000))
   assert.equal(h.find(anchor).kind, 'user')
   for (const e of checkpoints) {
-    assert.equal(e.data.summary.length, 2)
+    assert.equal(e.data.summary.length, 3)
+    const receipts = e.data.summary[2].text
+    assert.ok(receipts.startsWith('<tb-execution>'))
+    assert.ok(/write_note ok history_only w\d+:t\d+/.test(receipts))
+    assert.ok(!receipts.includes('new_context'))
+    assert.ok(!receipts.includes('Boundary witness 1787'))
     assert.equal(
       e.data.summary[1].text,
       'Do a dozen short context handoffs with a fixed user instruction',

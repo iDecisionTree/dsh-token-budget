@@ -3,7 +3,10 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 export function createLedger(version) {
-  assert.ok(['v2', 'v3'].includes(version))
+  assert.ok(['v2', 'v3', 'v4'].includes(version))
+  const low = version === 'v4'
+  const scale = low ? 0.5 : 1
+  const cap = low ? 10 : 20
   const root = fileURLToPath(new URL('../.scratch/' + version + '/', import.meta.url))
   mkdirSync(root, { recursive: true })
   const read = (name) =>
@@ -15,7 +18,7 @@ export function createLedger(version) {
           .map((s) => JSON.parse(s))
       : []
   const log = (name, row) => appendFileSync(join(root, name), JSON.stringify(row) + '\n')
-  const price = (r) => (2 * (r.miss + r.write) + 0.04 * r.hit + 8 * r.output) / 1e6
+  const price = (r) => (scale * (2 * (r.miss + r.write) + 0.04 * r.hit + 8 * r.output)) / 1e6
   const spend = () => read('requests.jsonl').reduce((sum, r) => sum + price(r), 0)
   const live = process.argv.includes('--use-api-credit')
   function protect(current) {
@@ -36,12 +39,26 @@ export function createLedger(version) {
       assert.ok(body.max_tokens > 0 && body.max_tokens <= (r.purpose === 'compaction' ? 65536 : 4096))
       // Reserve one uncached configured 512K window plus output for each missing
       // receipt and the next dispatch. Requests are serialized.
-      const room = () =>
-        spend() +
-          read('incomplete.jsonl').reduce((s, item) => s + (2 * 524288 + 8 * item.cap) / 1e6, 0) +
-          (2 * 524288 + 8 * body.max_tokens) / 1e6 <=
-        20
-      assert.ok(live && room(), 'Stopped before exceeding the independent 20 CNY cap')
+      const room = () => {
+        const now = new Date(Date.now() + 8 * 3600000)
+        const offpeak =
+          now.getUTCHours() === 12 || (now.getUTCHours() === 13 && now.getUTCMinutes() < 55)
+        return (
+          (!low || offpeak) &&
+          spend() +
+            (scale *
+              (read('incomplete.jsonl').reduce((s, item) => s + 2 * 524288 + 8 * item.cap, 0) +
+                2 * 524288 +
+                8 * body.max_tokens)) /
+              1e6 <=
+            cap
+        )
+      }
+      assert.ok(live && room(), 'Outside the trial pricing window or budget')
+      if (low) {
+        r.rate = 'offpeak'
+        r.statusBlock = init.body.includes('<tb-execution>')
+      }
       r.cap = body.max_tokens
       if (version === 'v3') {
         r.growth = body.messages

@@ -9,6 +9,7 @@ import type { CompactionId } from '@deepseek-ai/dsh-compaction/types'
 import { compactCheckpointSource } from '@deepseek-ai/dsh-compaction/checkpoint'
 import { budget, excerpt, rank, type Settings, type Transfer } from './policy.ts'
 import { type History, type Item } from './store.ts'
+import { executions, fitExecution, type Execution } from './execution.ts'
 
 export interface Frame {
   initial: number
@@ -16,6 +17,7 @@ export interface Frame {
   selected: string[]
   previews: string[]
   skipped: string[]
+  execution?: string
 }
 type Selection = {
   fixed: number
@@ -23,6 +25,7 @@ type Selection = {
   win: number
   users: Item[]
   activeId?: string
+  receipts?: Execution[]
   notes: ReturnType<History['notes']>
   transfer?: Transfer
   recent: Item[]
@@ -68,7 +71,7 @@ export function frame(input: Selection): Frame {
   // result before one large response can use the entire initialization budget.
   const record = (item: Item, body: string, preview = false) => {
     const text = JSON.stringify({ id: item.id, kind: item.kind, name: item.name, preview, body })
-    return { text, size: cost(text) + 3, preview }
+    return { text, size: cost(text) + 3, preview, referenceOnly: preview && body === '[read_history]' }
   }
   const optional = (item: Item) => {
     if (included.has(item.id)) return
@@ -129,6 +132,9 @@ export function frame(input: Selection): Frame {
     used += slot.extra
     slot.row = slot.full
   }
+  const receipts = input.receipts ?? []
+  // Budget for the longest visibility label before allocating optional previews.
+  used += fitExecution(receipts, { selected: [], previews: [] }, limit - used, cost).size
   let deferred = unread.filter((slot) => slot.row.preview).length
   for (const slot of unread) {
     if (slot.row.preview) {
@@ -149,9 +155,12 @@ export function frame(input: Selection): Frame {
     records[slot.index] = slot.row.text
   }
   for (const c of items) if (c.p !== rank.high) optional(c.item)
-  const initial = fixed + cost(make(limit))
-  if (initial > limit) throw hardError()
-  return { initial, text: make(initial), selected, previews, skipped }
+  const contentCost = fixed + cost(make(limit))
+  if (contentCost > limit) throw hardError()
+  const references = unread.filter((slot) => slot.row.referenceOnly).map((slot) => slot.item.id)
+  const execution = fitExecution(receipts, { selected, previews, references }, limit - contentCost, cost)
+  const initial = contentCost + execution.size
+  return { initial, text: make(initial), selected, previews, skipped, execution: execution.text }
 }
 
 function ensurePaired(log: readonly SessionEvent[], range: readonly SessionSeq[]) {
@@ -331,6 +340,7 @@ export async function rebuild(req: Request) {
     win: history.win + 1,
     users,
     activeId: active?.id,
+    receipts: active ? executions(log, active.seq, (n) => history.byEvent(n)) : [],
     transfer,
     notes: history.notes(),
     recent,
@@ -339,7 +349,12 @@ export async function rebuild(req: Request) {
     cost: (t) => Math.max(meter.estimateMessage(message(t)), Math.ceil(Buffer.byteLength(t) / 3)),
   })
   const checkpoint = createUserMessage({
-    content: [{ type: 'text' as const, text: out.text }, ...attachments, ...tail],
+    content: [
+      { type: 'text' as const, text: out.text },
+      ...attachments,
+      ...tail,
+      ...(out.execution ? [{ type: 'text' as const, text: out.execution }] : []),
+    ],
     source,
   })
   if (

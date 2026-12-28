@@ -6,11 +6,13 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import { bootFixture } from '../../scripts/harness.mjs'
 import { scenario, grade, parse } from '../tasks.mjs'
 import { getText } from './freeze.mjs'
+import { release, checkBuild, tag, statusSummary } from '../v4/arm.mjs'
 const growthFlag = process.argv.find((s) => s.startsWith('--growth='))
+if (release) assert.ok(growthFlag)
 const growth = growthFlag ? Number(growthFlag.slice(9)) : 384
 assert.ok([256, 320, 384].includes(growth))
 const { read, log, measure, live, spend } = await import(
-  growthFlag ? '../v3/ledger.mjs' : './ledger.mjs'
+  release ? '../v4/ledger.mjs' : growthFlag ? '../v3/ledger.mjs' : './ledger.mjs'
 )
 
 const key = process.argv[2]
@@ -33,6 +35,7 @@ const config = JSON.parse(readFileSync(new URL('../../package.json', import.meta
 const code = createHash('sha256')
   .update(readFileSync(new URL('../../lib/agent.js', import.meta.url)))
   .digest('hex')
+if (release) checkBuild(code)
 if (!live) {
   console.log(key, task.digest, task.stages.length, code)
   process.exit(0)
@@ -50,7 +53,7 @@ let handle,
   actions,
   stopped = false
 const files = new Set(Object.keys(task.files).map((f) => resolve(work, f)))
-const release = measure(ctx, (opts) => {
+const releaseTransport = measure(ctx, (opts) => {
   if (
     stopped ||
     ++turn > 10 ||
@@ -98,7 +101,7 @@ try {
     { prepend: true },
   )
   for (arm of growthFlag
-    ? ['g' + growth]
+    ? [release ? tag(growth) : 'g' + growth]
     : key === 'B'
       ? ['candidate', 'standard']
       : ['standard', 'candidate']) {
@@ -119,10 +122,11 @@ try {
         ),
       'Existing partial run',
     )
-    assert.ok(spend() < 17.25, 'Budget too low to start a run')
+    assert.ok(spend() < (release ? 9.1 : 17.25), 'Budget too low to start a run')
     n = 0
     handle = await start(preset, provider)
     const agent = handle.agent
+    if (release) log('sources.jsonl', { key, arm, work: basename(work), id: agent.session.id })
     assert.equal(!!ctx.tools.get('new_context', agent), arm !== 'standard')
     log('setup.jsonl', {
       attempt,
@@ -173,6 +177,7 @@ try {
           const local = e.data.provider === 'local'
           return {
             kind: local ? (summary.includes('Handoff: null') ? 'fallback' : 'handoff') : 'native',
+            ...(release ? statusSummary(e.data.summary) : {}),
             currentBlock:
               local && e.data.summary.some((b) => b.type === 'text' && b.text === stage.prompt),
             currentQuote: local && summary.includes(JSON.stringify(stage.prompt)),
@@ -212,7 +217,7 @@ try {
     handle = undefined
   }
 } finally {
-  release()
+  releaseTransport()
   await handle?.dispose()
   await ctx.fiber.dispose()
 }

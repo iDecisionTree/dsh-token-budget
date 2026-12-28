@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>换窗后重复读取 · 0.1.2 和 0.1.3</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: light-dark(#f3f6f7, #10171e);
+        --card: light-dark(#fff, #1a2430);
+        --ink: light-dark(#173247, #eef4f9);
+        --muted: light-dark(#536b78, #b4c4d0);
+        --line: light-dark(#dae3eb, #35465a);
+        --teal: light-dark(#17776e, #53b9ac);
+        --new: light-dark(#005e55, #8be0d4);
+        --amber: light-dark(#ba5b15, #ffb362);
+        --hint: light-dark(#eaf5f3, #1a393b);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          14px/1.55 system-ui,
+          'Microsoft YaHei',
+          sans-serif;
+        margin: 0;
+        font-variant-numeric: tabular-nums;
+      }
+      main {
+        max-width: 1030px;
+        margin: auto;
+        padding: 28px;
+      }
+      small,
+      footer,
+      .muted {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      header,
+      .flex,
+      nav {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(22px, 3vw, 32px);
+      }
+      h2 {
+        font-size: 17px;
+      }
+      .k {
+        font-size: 12px;
+        font-weight: 650;
+        letter-spacing: 0.12em;
+        color: var(--new);
+      }
+      section {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 20px 23px;
+        margin: 14px 0;
+      }
+      button {
+        border: 0;
+        background: none;
+        color: inherit;
+        cursor: pointer;
+        font: inherit;
+      }
+      nav {
+        gap: 2px;
+      }
+      nav button {
+        padding: 6px 12px;
+        border-radius: 6px;
+      }
+      nav button[aria-pressed='true'] {
+        background: var(--ink);
+        color: var(--card);
+      }
+      #note {
+        color: var(--new);
+        background: var(--hint);
+        padding: 11px 12px;
+        margin: 14px 0;
+        border-radius: 7px;
+      }
+      .key {
+        display: inline-block;
+        height: 10px;
+        width: 10px;
+        border-radius: 2px;
+        margin-right: 5px;
+      }
+      .base {
+        background: var(--teal);
+      }
+      .repeat {
+        background: var(--amber);
+      }
+      .plot {
+        display: grid;
+        grid-template-columns: repeat(7, 1fr);
+        margin: 20px 0 8px;
+        gap: 4px;
+      }
+      .plot button {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        border-radius: 6px;
+        padding: 6px 0;
+      }
+      .plot button[aria-pressed='true'],
+      .plot button:hover {
+        background: var(--hint);
+      }
+      .plot button[aria-pressed='true'] b {
+        text-decoration: underline;
+        text-underline-offset: 4px;
+      }
+      .group {
+        display: flex;
+        justify-content: center;
+        align-items: end;
+        gap: 10%;
+        width: 100%;
+        height: 138px;
+        border-bottom: 1px solid var(--line);
+      }
+      .pillar {
+        display: flex;
+        flex-direction: column;
+        justify-content: end;
+        width: 27%;
+        max-width: 34px;
+        height: 100%;
+      }
+      .pillar em {
+        font-style: normal;
+        font-size: 12px;
+      }
+      .pillar i {
+        display: block;
+      }
+      .pillar:nth-child(1) .base {
+        background: var(--muted);
+      }
+      b {
+        font-weight: 640;
+      }
+      #focus {
+        padding-top: 10px;
+        border-top: 1px solid var(--line);
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      #focus p {
+        padding: 5px 0;
+      }
+      #focus strong {
+        display: block;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        margin-top: 8px;
+        white-space: nowrap;
+      }
+      td,
+      th {
+        text-align: right;
+        padding: 9px 6px;
+        border-bottom: 1px solid var(--line);
+      }
+      td:first-child,
+      th:first-child {
+        text-align: left;
+      }
+      th {
+        font-weight: 500;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      tr:last-child td {
+        border: 0;
+      }
+      .scroll {
+        overflow: auto;
+      }
+      .best {
+        color: var(--new);
+        font-weight: 650;
+      }
+      @media (max-width: 650px) {
+        main {
+          padding: 14px 9px;
+        }
+        section {
+          padding: 14px 12px;
+        }
+        .plot {
+          gap: 1px;
+        }
+        .group {
+          height: 115px;
+        }
+        .pillar {
+          width: 30%;
+        }
+        .plot b,
+        .pillar em {
+          font-size: 11px;
+        }
+        #focus {
+          grid-template-columns: 1fr;
+          gap: 3px;
+        }
+        nav button {
+          padding: 8px 11px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <div class="k">DSH · 512K / FLASH</div>
+          <h1>换窗后还会重读文件吗？</h1>
+        </div>
+        <small>2026.12.28 · 官方空闲时段</small>
+      </header>
+      <section>
+        <div class="flex">
+          <h2>仓库补货任务 · 每批读取次数</h2>
+          <nav id="tabs" aria-label="单窗口新增预算"></nav>
+        </div>
+        <p id="note"></p>
+        <div class="flex muted">
+          <span>各批需要读取 5 个文件</span
+          ><span class="flex"
+            ><span><i class="key" style="background: var(--muted)"></i>左 0.1.2</span
+            ><span><i class="key base"></i>右 0.1.3</span
+            ><span><i class="key repeat"></i>重复读取</span></span
+          >
+        </div>
+        <div class="plot" id="plot"></div>
+        <div id="focus" aria-live="polite"></div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>版本</th>
+                <th>累计输入</th>
+                <th>未命中</th>
+                <th>命中率</th>
+                <th>输出</th>
+                <th>复核取值</th>
+                <th>复核计算</th>
+                <th>耗时</th>
+                <th>估价</th>
+              </tr>
+            </thead>
+            <tbody id="pairs"></tbody>
+          </table>
+        </div>
+      </section>
+      <section>
+        <div class="flex">
+          <h2>固定交接内容后，第一步的选择</h2>
+          <small>4 个现场 × 每种条件各 4 次</small>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>条件</th>
+                <th>第 3 批</th>
+                <th>第 4 批</th>
+                <th>第 5 批</th>
+                <th>第 7 批</th>
+                <th>直接答对</th>
+                <th>请求重读</th>
+              </tr>
+            </thead>
+            <tbody id="frozen"></tbody>
+          </table>
+        </div>
+      </section>
+      <footer>
+        选择新增预算和批次可查看详情。上表使用独立完整会话，下表仅生成换窗后的首步，分数按结果与计算均正确统计。每档完整任务各运行一次。估价仅含有用量回执的请求。
+      </footer>
+    </main>
+    <script id="source" type="application/json">
+      <!--DATA-->
+    </script>
+    <script>
+      const el = (id) => document.getElementById(id)
+      const { single, sessions, turns } = JSON.parse(el('source').textContent)
+      const names = ['0.1.2', '0.1.3'],
+        versions = ['v012', 'v013']
+      const fmt = (n) => n.toLocaleString('en-US'),
+        sec = (n) => (n / 1000).toFixed(2) + ' 秒'
+      const tableRow = (vs, cls = '') =>
+        '<tr class="' + cls + '">' + vs.map((x) => '<td>' + x + '</td>').join('') + '</tr>'
+      const conditions = {
+        control: '原版',
+        status: '仅状态记录',
+        guide: '仅续行提示',
+        both: '状态记录与提示',
+      }
+      el('frozen').innerHTML = Object.entries(single.frozen)
+        .map(([id, r]) =>
+          tableRow(
+            [
+              conditions[id],
+              ...[3, 4, 5, 7].map((n) => r.hitsByCase['batch' + n] + '/4'),
+              r.direct + '/16',
+              r.readSteps + '/16',
+            ],
+            id === 'both' ? 'best' : '',
+          ),
+        )
+        .join('')
+      function show(g) {
+        document
+          .querySelectorAll('#tabs button')
+          .forEach((b) => b.setAttribute('aria-pressed', Number(b.dataset.id) === g))
+        const keys = versions.map((v) => v + '-' + g)
+        const stats = keys.map((v) => sessions['A-' + v])
+        el('note').textContent =
+          g +
+          'K 新增预算下，0.1.2 读取 ' +
+          stats[0].tools.read +
+          ' 次，0.1.3 读取 ' +
+          stats[1].tools.read +
+          ' 次。两版均覆盖 ' +
+          stats[0].files +
+          ' 个不同文件。'
+        el('pairs').innerHTML = stats
+          .map((r, i) =>
+            tableRow(
+              [
+                names[i],
+                fmt(r.input),
+                fmt(r.miss),
+                r.hitPct.toFixed(2) + '%',
+                fmt(r.output),
+                r.picks + '/14',
+                r.audit + '/4',
+                sec(r.totalMs),
+                '¥' + r.cny.toFixed(3),
+              ],
+              i ? 'best' : '',
+            ),
+          )
+          .join('')
+        const graph = el('plot')
+        graph.replaceChildren()
+        let initial
+        for (let n = 1; n <= 7; n++) {
+          const groups = keys.map((arm) => turns.find((t) => t.arm === arm && t.id === 'batch' + n))
+          const b = document.createElement('button')
+          b.innerHTML =
+            '<div class="group">' +
+            groups
+              .map(
+                (r) =>
+                  '<span class="pillar"><em>' +
+                  r.reads +
+                  '</em><i class="repeat" style="height:' +
+                  Math.max(r.reads - 5, 0) * 8 +
+                  '%"></i><i class="base" style="height:' +
+                  Math.min(5, r.reads) * 8 +
+                  '%"></i></span>',
+              )
+              .join('') +
+            '</div><b>第 ' +
+            n +
+            ' 批</b>'
+          b.setAttribute(
+            'aria-label',
+            '第 ' + n + ' 批，旧版和新版读取次数 ' + groups.map((r) => r.reads).join('、'),
+          )
+          const select = () => {
+            graph.querySelectorAll('button').forEach((t) => t.setAttribute('aria-pressed', b === t))
+            el('focus').innerHTML = groups
+              .map((r, i) => {
+                const w = r.rotations[0]
+                const state = !w ? '无换窗' : w.kind === 'handoff' ? '主动交接' : '本地兜底'
+                return (
+                  '<p><strong>第 ' +
+                  n +
+                  ' 批 · ' +
+                  names[i] +
+                  ' · ' +
+                  state +
+                  '</strong>' +
+                  r.calls +
+                  ' 次请求，' +
+                  r.reads +
+                  ' 次读取，' +
+                  sec(r.ms) +
+                  (w && w.lines ? '，' + w.lines + ' 条操作记录' : '') +
+                  '</p>'
+                )
+              })
+              .join('')
+          }
+          b.onclick = select
+          b.onfocus = select
+          graph.append(b)
+          if (n === (g === 256 ? 3 : g === 320 ? 4 : 5)) initial = select
+        }
+        initial()
+      }
+      for (const g of [256, 320, 384]) {
+        const b = document.createElement('button')
+        b.textContent = g + 'K'
+        b.dataset.id = g
+        b.onclick = () => show(g)
+        el('tabs').append(b)
+      }
+      show(256)
+    </script>
+  </body>
+</html>

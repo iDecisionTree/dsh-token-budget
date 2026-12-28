@@ -6,10 +6,14 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import { bootFixture } from '../../scripts/harness.mjs'
 import { getText } from './freeze.mjs'
 import { repository, brief } from './repository.mjs'
+import { release, checkBuild, tag, statusSummary } from '../v4/arm.mjs'
 const trial = process.argv.find((s) => s.startsWith('--trial='))?.slice(8)
 if (trial) assert.ok(['standard', 'v011', 'g256', 'g320', 'g384'].includes(trial))
+if (release) assert.equal(trial, 'g384')
 const growth = trial?.startsWith('g') ? Number(trial.slice(1)) : 384
-const { measure, live, log, read } = await import(trial ? '../v3/ledger.mjs' : './ledger.mjs')
+const { measure, live, log, read } = await import(
+  release ? '../v4/ledger.mjs' : trial ? '../v3/ledger.mjs' : './ledger.mjs'
+)
 import { parse } from '../tasks.mjs'
 const task = repository()
 const { files, stages } = task
@@ -17,6 +21,7 @@ const code = createHash('sha256')
   .update(readFileSync(new URL('../../lib/agent.js', import.meta.url)))
   .digest('hex')
 const prior = JSON.parse(readFileSync(new URL('./results/evidence.json', import.meta.url)))
+if (release) checkBuild(code)
 if (trial) {
   assert.equal(task.digest, prior.manifest.digest)
   if (trial === 'v011') assert.equal(code, prior.code[0].code)
@@ -40,7 +45,7 @@ const memory = new Set([
 ])
 const string = { type: 'string' }
 const prompt = task.prompt + ' 首先用 submit_review(section=0) 取得第一个模块的清单。'
-let arm, n, rows, actions, handle, release, deadline
+let arm, n, rows, actions, handle, releaseTransport, deadline
 function submit({ section, symbol, yes }) {
   const i = rows.length
   if (i < stages.length && section === i + 1 && typeof symbol === 'string' && typeof yes === 'boolean') {
@@ -132,7 +137,7 @@ try {
     { prepend: true },
   )
   if (live) {
-    release = measure(ctx, (opts) => {
+    releaseTransport = measure(ctx, (opts) => {
       assert.ok(
         ++n <= 65 &&
           opts.model === model &&
@@ -200,7 +205,7 @@ try {
       { prepend: true },
     )
   }
-  for (arm of trial ? [trial] : ['candidate', 'standard']) {
+  for (arm of trial ? [release ? tag(growth) : trial] : ['candidate', 'standard']) {
     if (live && read('code.jsonl').some((r) => r.arm === arm)) continue
     assert.ok(!live || !read('requests.jsonl').some((r) => r.key === 'codex' && r.arm === arm))
     n = 0
@@ -243,6 +248,7 @@ try {
               : 'handoff'
             : 'native',
         seq: e.seq,
+        ...(release ? statusSummary(e.data.summary) : {}),
         ...(trial
           ? {
               results: getText({ content: e.data.summary })
@@ -308,7 +314,7 @@ try {
   }
 } finally {
   clearTimeout(deadline)
-  release?.()
+  releaseTransport?.()
   await handle?.dispose()
   await ctx.fiber.dispose()
 }
