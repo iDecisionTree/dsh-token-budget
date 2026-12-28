@@ -1,0 +1,48 @@
+# 更新日志
+
+[项目首页](./README.md) · [使用指南](./docs/GUIDE.md) · [架构设计](./docs/ARCHITECTURE.md)
+
+## 0.1.5 · 修复 GitHub 安装
+
+2026-12-28 · [查看提交](https://github.com/iDecisionTree/dsh-token-budget/commit/f771f4841987489671eb07d221731af3dcb766d1)
+
+- 将 `lib/index.js`、`lib/agent.js` 和 `lib/client.js` 纳入仓库，修复从 GitHub 安装后缺少运行文件、插件无法激活的问题。安装时无需编译。
+- 移除测试、实验脚本和报告，精简开发依赖，补齐从源码独立构建所需的依赖。
+
+**从旧安装恢复**　如果 dsh 提示 `Cannot find module .../lib/index.js`，先保存工作，再从插件页移除旧安装。按[安装说明](./README.md#快速开始)重新安装并重启 dsh。若使用固定提交地址，请切换到包含修复的提交。无需删除会话、笔记或 dsh 配置目录。
+
+## 0.1.4 · 按需保留已读工具结果
+
+2026-12-28 · [查看提交](https://github.com/iDecisionTree/dsh-token-budget/commit/62025f053155f60dd636a1dd09af064fc6df1477)
+
+- 对模型选中的已读大型工具结果，默认只带入首尾预览和历史编号。未读结果仍优先保留全文。
+- 在 `new_context` 的 `keep` 列表中加入可选的 `mode`。优先级决定装入顺序，`mode: "full"` 单独请求全文，仍受初始化空间限制。
+
+## 0.1.3 · 交接时标明工具执行状态
+
+2026-12-28 · [查看提交](https://github.com/iDecisionTree/dsh-token-budget/commit/304a35c0f9fe91007c83516a20c72890635daf59)
+
+- 继续当前请求时，附上最近最多 16 条工具执行记录，标明返回状态、保留程度和历史编号。
+- 区分全文、预览和仅可回查的结果，方便模型决定是否重读。插件不拦截工具调用。
+
+## 0.1.2 · 保护强制换窗时的未读结果
+
+2026-12-28 · [查看提交](https://github.com/iDecisionTree/dsh-token-budget/commit/073ab8728fd2bbe9774d0cc6ffdd3ef3ea1aab43)
+
+- 本地换窗时先为尚未送给模型的工具结果预留编号，再尽量装入全文。放不下的部分保留预览或可回读的编号。
+- 在空间允许时，保留同一请求中与这批结果相关的一条简短前序回复。
+
+## 0.1.1 · 保留正在处理的用户请求
+
+2026-12-28 · [查看提交](https://github.com/iDecisionTree/dsh-token-budget/commit/dee66ddad01570a935cf5e535d81fd276cd7d739)
+
+- 将已完成轮次的开场问题收进历史，避免它在换窗后再次被当作当前任务。
+- 在交接内容后独立保留本轮仍需处理的用户原文和附件，避免重复投递。
+
+## 0.1.0 · 首次发布
+
+2026-12-28 · [查看提交](https://github.com/iDecisionTree/dsh-token-budget/commit/93b7a9f991d4704cbe4b66129f4c4acfadf96d46)
+
+- 提供独立的 Token Budget 预设和设置页，支持总预算、单窗口新增预算、阶段提醒和交接缓冲区。
+- 加入模型主动交接、本地兜底和手动 `/new-context` 命令，保留 dsh 原生 `/compact`。
+- 提供会话级笔记、修订历史、关键词检索和按编号回读工具结果的能力。
