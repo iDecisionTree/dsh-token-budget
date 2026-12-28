@@ -2,6 +2,14 @@
 
 [项目首页](./README.md) · [使用指南](./docs/GUIDE.md) · [架构设计](./docs/ARCHITECTURE.md)
 
+## 0.1.11 · 明确换窗时机和验证顺序
+
+2026-12-28 · [查看提交](https://github.com/iDecisionTree/dsh-token-budget/commit/489a63126bffdee4b73a6eb5baa59713787866eb)
+
+- 明确模型可在自然节点主动换窗。两次预算提醒都允许继续工作，收到明确的交接请求后才要求立即单独调用 `new_context`。
+- 引导模型先发起检查，等后续步骤读过实际结果再记录依赖该结果的结论。交接时区分已实现、已验证和仍待检查的范围。
+- 引导模型在阶段完成、计划变化或遇到重要阻碍时及时记录和汇报进展，无需等待预算提醒。保留原有预算和提醒次数，不拦截工具调用。
+
 ## 0.1.10 · 精简阶段提醒与交接提示
 
 2026-12-28 · [查看提交](https://github.com/iDecisionTree/dsh-token-budget/commit/4325483964cf333f09f45f0fc94e9f849384b2ca)
