@@ -75,9 +75,7 @@ export async function recentEvidence(session: Session, history: History) {
     .map(({ id, status, process }) =>
       [id, status === 'error' ? 'tool error' : 'returned', process].filter(Boolean).join(' '),
     )
-  return refs.length
-    ? 'Recent results to check: ' + refs.join(', ') + '. A tool return alone cannot confirm a finding.'
-    : ''
+  return refs.length ? 'Recent results to check: ' + refs.join(', ') : ''
 }
 
 export const continuity =

@@ -40,31 +40,19 @@ function notice(tag: string, text: string): UserMessage {
   })
 }
 
-// Only include session-assigned IDs. Note titles and bodies are untrusted data.
+// The guide and tool schemas already explain how to work. Keep only a
+// phase-specific cue and live, session-assigned references in the reminder.
 function noteReminder(stage: 'notes' | 'prepare', history: History, evidence: string) {
   const ids = history
     .notes()
     .slice(0, 3)
     .map((note) => note.id)
-  const review =
+  const cue =
     stage === 'notes'
-      ? 'Did the last completed check establish a reusable fact or change an earlier conclusion?'
-      : 'Before handoff, check for stale conclusions, failed approaches and gaps in verification after the latest changes.'
-  const action = ids.length
-    ? 'Recent active note IDs: ' +
-      ids.join(', ') +
-      '. For changed facts use write_note with action="update" and the matching id. Preserve valid facts. Check read_notes if unsure. Create only for a new topic.'
-    : 'No active notes. For a confirmed decision, rule or finding use write_note (action="create", title, content).'
-  return [
-    review,
-    evidence,
-    action,
-    'State what was checked, which version or sample it covered, and why it matters. Cite exact result IDs in references when relevant. Distinguish generated items, samples inspected and unverified work.',
-    'If a check is unfinished, defer until it resolves. Skip writing if nothing useful is new. Omit secrets and routine activity.',
-    ...(stage === 'prepare' ? ['At a safe breakpoint call new_context separately.'] : []),
-  ]
-    .filter(Boolean)
-    .join(' ')
+      ? 'Review verified findings. Use write_note for new or changed conclusions.'
+      : 'Prepare for handoff. Check for stale notes and anything still unverified after recent changes.'
+  const notes = ids.length ? 'Recent active notes: ' + ids.join(', ') : 'No active notes.'
+  return [cue, notes, evidence].filter(Boolean).join('\n')
 }
 
 function message(err: unknown) {
@@ -218,21 +206,18 @@ export function apply(ctx: Context) {
             )
         }
       } else {
-        const status =
-          'Window ' +
-          h.win +
-          '. Remaining ' +
-          b.remaining +
-          ' tokens, ' +
-          b.working_remaining +
-          ' before handoff. '
+        const windowLabel = 'Window ' + h.win + '. '
         if (action === 'ask') {
           c.prompted = true
+          // A manual request can arrive before the reserve is reached.
+          const left = b.working_remaining > 0 ? ' tokens remaining.' : ' tokens left in reserve.'
           notices.push(
             notice(
               'handoff',
-              status +
-                'Submit new_context alone now. In handoff give progress and next_step. Where useful include phase, known task_ids, verified scope, pending_checks and practices that worked on this task. Put history references in top-level keep. The next safe step will rotate locally.',
+              windowLabel +
+                b.remaining +
+                left +
+                '\nCall new_context alone now. The next safe step will rotate locally.',
             ),
           )
         } else if (action === 'notes' || action === 'prepare') {
@@ -240,9 +225,10 @@ export function apply(ctx: Context) {
             ? ''
             : await recentEvidence(s, h).catch(() => '')
           signal.throwIfAborted()
+          const status = windowLabel + b.working_remaining + ' working tokens left before handoff.\n'
           notices.push(notice(action, status + noteReminder(action, h, evidence)))
         } else if (s.requestHeader() === undefined)
-          notices.push(notice('start', 'Window ' + h.win + '. ' + openingBudget(b)))
+          notices.push(notice('start', windowLabel + openingBudget(b)))
         if (h.untagged.length)
           notices.push(notice('refs', 'Tool results in order: ' + h.untagged.join(', ')))
       }
