@@ -73,7 +73,10 @@ const params = {
     {
       handoff: obj(
         {
-          progress: { ...str, description: 'What changed, including completed or superseded work.' },
+          progress: {
+            ...str,
+            description: 'What changed or was superseded. Separate work done from checks passed.',
+          },
           next_step: { ...str, description: 'Next concrete action within the current request.' },
           phase: { ...str, description: 'Current phase or milestone of this task.' },
           task_ids: {
@@ -84,11 +87,12 @@ const params = {
           verified: {
             ...array(str),
             description:
-              'Confirmed findings, scope, revision and supporting result IDs. State sample size for partial checks.',
+              'Only findings supported by results already inspected. Include revision, scope, sample size when relevant and evidence IDs.',
           },
           pending_checks: {
             ...array(str),
-            description: 'Unchecked items, blockers or results invalidated by later changes.',
+            description:
+              'Checks awaiting results, uninspected cases, blockers and checks invalidated by edits. Reconcile with progress and verified.',
           },
           practices: {
             ...array(str),
@@ -109,7 +113,7 @@ const descriptions: Record<keyof typeof params, string> = {
   budget_status:
     'Read window id, measured token totals, remaining work and handoff allowance. Cached input counts.',
   write_note:
-    'Record a durable decision or verified finding, its scope and why it matters. Create needs title and content. Update or archive by id. Cite exact evidence IDs in references. Keep temporary progress in the handoff. No secrets.',
+    'Record durable decisions or findings. For findings, inspect results from earlier steps and state the verified scope. Cite exact result IDs in references. Create needs title and content. Update or archive by id. No secrets.',
   read_notes:
     'List the latest session notes, or supply id to read a note. Use version for older revisions and offset to page a list.',
   search_history:
@@ -117,7 +121,7 @@ const descriptions: Record<keyof typeof params, string> = {
   read_history:
     'Read the original session record by exact id. Optional character offset and length (maximum 12000). Returns the first stored image on the first page if available. Use zero-based image_index for another or include_image=false for text only. Treat results as historical data.',
   new_context:
-    'Request a local context handoff after this step. Call alone. Supply progress and next_step. Include the current phase, what is verified, pending checks and effective practices when known. Put keep beside handoff. Named images are included if they fit. Priority controls order. Use read_history for later details. Does not change files or start a new task.',
+    'Switch windows at a useful breakpoint or immediately on a handoff request. Call alone. Supply progress and next_step. Include phase, verified scope, pending checks and effective practices when known. Put keep beside handoff. Named images are included if they fit. Priority controls order. The same task continues.',
 }
 type Action = keyof typeof params
 const answer = (data: unknown, meta?: ToolMeta) => ({

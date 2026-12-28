@@ -72,7 +72,11 @@ export function openingBudget(b: ReturnType<typeof budget>) {
       ', including one shared ' +
       units(b.handoff_buffer) +
       ' handoff reserve.',
-    'Handoff at ' + units(at.context) + ' total or ' + units(at.window) + ' new, whichever comes first.',
+    'Handoff requested at ' +
+      units(at.context) +
+      ' total or ' +
+      units(at.window) +
+      ' new, whichever comes first.',
     'The ' + units(b.initial_limit) + ' cap applies only to carried context.',
     '1K = ' + K + ' tokens. Check budget_status for live limits and remaining work.',
   ].join(' ')

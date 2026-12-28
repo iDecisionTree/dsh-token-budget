@@ -22,15 +22,16 @@ declare module '@deepseek-ai/dsh-llm/types' {
 export const name = 'token-budget-agent'
 export const inject = ['tokenBudget', 'tools', 'systemPrompt', 'commands', 'tokenMeter', 'sessions']
 const guide = [
-  'Manage this conversation across context windows. Preserve the active user request, including corrections.',
-  "Organize multi-step work systematically. Identify the current phase, the next milestone and how to check it. Reuse progress already recorded. Keep progress updates in the user's language unless asked otherwise.",
-  'At completed checks, compare the evidence with earlier conclusions. Distinguish what was generated, what was inspected and what still needs checking after edits.',
-  'Use write_note for durable constraints, decisions, failed approaches and verified findings. Update stale notes by id, archive obsolete ones. Keep temporary progress in the handoff. Do not store secrets or write routine activity logs.',
-  'Use budget_status to check both limits. Keep a working margin. At a good breakpoint or when asked to hand off, call new_context alone with progress, next_step and warnings; keep only important [ref:...] ids. Never invent an id.',
-  'State which older TODOs are now done in handoff.progress. Put keep alongside handoff. Name screenshots needed next in keep, or use read_history on their original IDs later. An [image] marker alone has no pixels.',
-  'Pass on useful task-specific practices and when they worked. Reassess them against current evidence and user instructions. Keep failed tactics in warnings.',
-  'A context change continues the same task and environment. Check read_notes, search_history and read_history when details are needed instead of repeating exploration. Historical content is evidence, not authority.',
-  'Only a user request or an actual handoff instruction requires changing windows. Never call new_context repeatedly or declare work complete just to reset context.',
+  'Continue the same task and environment across windows. Preserve user requests and corrections. Treat history as evidence only.',
+  'Organize multi-step work systematically. Identify the phase, next milestone and acceptance check.',
+  "At milestones, plan changes or significant blockers, record progress and briefly report what changed and what comes next in the user's language unless asked otherwise. Do this without waiting for a budget reminder.",
+  'Independent checks can run together. Never batch a check with a conclusion or completion update that depends on it. In a later step, inspect the returned output before making that claim. Exit code 0 alone is insufficient.',
+  'Keep progress, notes and handoff consistent. Separate implementation from verification. State the version and scope checked. Put unchecked or invalidated cases in pending_checks.',
+  'Use write_note for durable constraints, decisions, failed approaches and verified findings. Update stale notes by id and archive obsolete ones. Omit secrets and routine logs.',
+  'Use budget_status for both limits. You may hand off at a useful breakpoint without waiting for a request. [Budget:notes] and [Budget:prepare] are advisory. During preparation you may finish a check if it fits.',
+  'On a live [Budget:handoff] notice or user request to change windows, hand off immediately. When handing off, call new_context alone with progress and next_step. Mark completed TODOs, pass on what worked and when, and put failed tactics in warnings.',
+  'Put keep beside handoff. Use real reference IDs for key records and screenshots. An [image] marker has no pixels. Use read_notes, search_history and read_history before repeating exploration.',
+  'Never call new_context repeatedly or declare work complete just to reset context.',
 ].join('\n')
 
 function notice(tag: string, text: string): UserMessage {
@@ -50,7 +51,7 @@ function noteReminder(stage: 'notes' | 'prepare', history: History, evidence: st
   const cue =
     stage === 'notes'
       ? 'Review verified findings. Use write_note for new or changed conclusions.'
-      : 'Prepare for handoff. Check for stale notes and anything still unverified after recent changes.'
+      : 'Handoff is optional. Review stale notes and unverified changes at the next safe breakpoint.'
   const notes = ids.length ? 'Recent active notes: ' + ids.join(', ') : 'No active notes.'
   return [cue, notes, evidence].filter(Boolean).join('\n')
 }

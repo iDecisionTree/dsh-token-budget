@@ -1,6 +1,6 @@
 {
   "name": "dsh-token-budget",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "description": "Session-local token budgets, notes and context handoffs for DeepSeek Harness.",
   "type": "module",
   "private": true,
