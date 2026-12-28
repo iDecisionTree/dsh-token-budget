@@ -2,6 +2,14 @@
 
 [项目首页](./README.md) · [使用指南](./docs/GUIDE.md) · [架构设计](./docs/ARCHITECTURE.md)
 
+## 0.1.6 · 改进渐进式笔记提醒
+
+2026-12-28 · [查看提交](https://github.com/iDecisionTree/dsh-token-budget/commit/b37c0ad6080c4a8a73a0474c264c1195648db63d)
+
+- 强化已有的两次预算提醒。默认在 75% 时提示记录已确认的约束或发现，在 85% 时提示补充交接所需的结论和更正。
+- 已有笔记时提示最近修订的最多三个有效编号，鼓励更新对应笔记。没有新信息时建议跳过写入。
+- 保留原有触发时机和次数，仍由模型自主决定是否写笔记。
+
 ## 0.1.5 · 修复 GitHub 安装
 
 2026-12-28 · [查看提交](https://github.com/iDecisionTree/dsh-token-budget/commit/f771f4841987489671eb07d221731af3dcb766d1)
