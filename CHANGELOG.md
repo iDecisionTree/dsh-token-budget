@@ -2,6 +2,14 @@
 
 [项目首页](./README.md) · [使用指南](./docs/GUIDE.md) · [架构设计](./docs/ARCHITECTURE.md)
 
+## 0.1.8 · 在设置页检查更新
+
+2026-12-28 · [查看提交](https://github.com/iDecisionTree/dsh-token-budget/commit/0e524ccb1932f10d4dc78cc74c61f6b6e166084c)
+
+- 在「设置 → Token Budget」底部显示当前插件版本，点击「检查更新」即可与 GitHub 主分支比较。打开设置时不会自动联网。
+- 发现新版后显示版本号、更新摘要和完整日志链接。通过 GitHub 默认分支安装的桌面版用户可复制更新命令，完全退出 DSH 后自行执行。
+- 网络请求失败时可以重试，剪贴板不可用时可以手动选中命令。检查更新不会更改预算设置或安装插件。
+
 ## 0.1.7 · 改进换窗交接与预算提醒
 
 2026-12-28 · [查看提交](https://github.com/iDecisionTree/dsh-token-budget/commit/614dec91f9d12b4f90edc3e633300a0349ada001)
