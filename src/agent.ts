@@ -34,6 +34,30 @@ function notice(tag: string, text: string): UserMessage {
     content: [{ type: 'text', text: '[Budget:' + tag + '] ' + text }],
   })
 }
+
+// Only include session-assigned IDs. Note titles and bodies are untrusted data.
+function noteReminder(stage: 'notes' | 'prepare', history: History) {
+  const ids = history
+    .notes()
+    .slice(0, 3)
+    .map((note) => note.id)
+  const review =
+    stage === 'notes'
+      ? 'Check for a constraint, decision or verified finding worth keeping across windows.'
+      : 'Before handoff, check for missing conclusions, corrections or failed approaches to avoid repeating.'
+  const action = ids.length
+    ? 'Recent active note IDs: ' +
+      ids.join(', ') +
+      '. For a changed fact, call write_note now with action="update", the matching id and revised content. Preserve other valid facts. Use read_notes if unsure. Create only for a new topic.'
+    : 'No active notes. Call write_note now (action="create", title, content) for one new confirmed rule, decision or result before continuing. State the fact and why it matters. Do not write if you only have the original request, plans or an incomplete check.'
+  return [
+    review,
+    action,
+    'Skip writing if nothing useful is new. Omit secrets and routine activity.',
+    ...(stage === 'prepare' ? ['At a safe breakpoint call new_context separately.'] : []),
+  ].join(' ')
+}
+
 function message(err: unknown) {
   return err instanceof Error ? err.message : '未知换窗错误'
 }
@@ -202,20 +226,8 @@ export function apply(ctx: Context) {
                 'Submit new_context alone now. Include progress, next_step and necessary history refs. The next safe step will rotate locally.',
             ),
           )
-        } else if (action === 'notes')
-          notices.push(
-            notice(
-              'notes',
-              status + 'Check important constraints and findings. Update notes if needed.',
-            ),
-          )
-        else if (action === 'prepare')
-          notices.push(
-            notice(
-              'prepare',
-              status + 'Prepare handoff notes. Choose a safe breakpoint for new_context.',
-            ),
-          )
+        } else if (action === 'notes' || action === 'prepare')
+          notices.push(notice(action, status + noteReminder(action, h)))
         else if (s.requestHeader() === undefined)
           notices.push(
             notice(
