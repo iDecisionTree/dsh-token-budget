@@ -6,13 +6,19 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import { bootFixture } from '../../scripts/harness.mjs'
 import { getText } from './freeze.mjs'
 import { repository, brief } from './repository.mjs'
-import { release, checkBuild, tag, statusSummary } from '../v4/arm.mjs'
+import { retention, release, checkBuild, tag, statusSummary } from '../v4/arm.mjs'
 const trial = process.argv.find((s) => s.startsWith('--trial='))?.slice(8)
 if (trial) assert.ok(['standard', 'v011', 'g256', 'g320', 'g384'].includes(trial))
 if (release) assert.equal(trial, 'g384')
 const growth = trial?.startsWith('g') ? Number(trial.slice(1)) : 384
 const { measure, live, log, read } = await import(
-  release ? '../v4/ledger.mjs' : trial ? '../v3/ledger.mjs' : './ledger.mjs'
+  retention
+    ? '../v5/ledger.mjs'
+    : release
+      ? '../v4/ledger.mjs'
+      : trial
+        ? '../v3/ledger.mjs'
+        : './ledger.mjs'
 )
 import { parse } from '../tasks.mjs'
 const task = repository()

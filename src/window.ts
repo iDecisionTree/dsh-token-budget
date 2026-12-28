@@ -7,7 +7,15 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import type { UserMessage, ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { CompactionId } from '@deepseek-ai/dsh-compaction/types'
 import { compactCheckpointSource } from '@deepseek-ai/dsh-compaction/checkpoint'
-import { budget, excerpt, rank, type Settings, type Transfer } from './policy.ts'
+import {
+  budget,
+  excerpt,
+  rank,
+  largeResultChars,
+  previewChars,
+  type Settings,
+  type Transfer,
+} from './policy.ts'
 import { type History, type Item } from './store.ts'
 import { executions, fitExecution, type Execution } from './execution.ts'
 
@@ -73,16 +81,48 @@ export function frame(input: Selection): Frame {
     const text = JSON.stringify({ id: item.id, kind: item.kind, name: item.name, preview, body })
     return { text, size: cost(text) + 3, preview, referenceOnly: preview && body === '[read_history]' }
   }
-  const optional = (item: Item) => {
+  const fullRequested = new Set<string>()
+  const references: string[] = []
+  // Fit the escaped JSON, not just the source characters. Keep the ID even when
+  // there is room only for a history pointer. It must not be labeled as full.
+  const preview = (item: Item, allowance: number) => {
+    let row = record(item, '[read_history]', true)
+    let lo = 24,
+      hi = Math.min(previewChars, item.body.length - 1)
+    while (lo <= hi) {
+      const mid = Math.floor((lo + hi) / 2)
+      const proposed = record(item, excerpt(item.body, mid), true)
+      if (proposed.size <= allowance) {
+        row = proposed
+        lo = mid + 1
+      } else hi = mid - 1
+    }
+    return row
+  }
+  const receipts = input.receipts ?? []
+  const reserve = (room: number) =>
+    fitExecution(receipts, { selected: [], previews: [] }, room, cost).size
+  const optional = (item: Item, beforeReceipts = false) => {
     if (included.has(item.id)) return
-    let row = record(item, item.body)
-    if (used + row.size > limit && item.kind === 'tool_result')
-      row = record(item, excerpt(item.body, Math.max(8, Math.min(2400, limit - used - 180))), true)
+    const tool = item.kind === 'tool_result'
+    const compact = tool && item.body.length > largeResultChars && !fullRequested.has(item.id)
+    let row = compact ? undefined : record(item, item.body)
+    if (!row || (tool && row.size > limit - used)) {
+      // A high-priority preview is sized before the receipt budget is debited.
+      // Leave room for the status block without sacrificing the minimum ID.
+      const room = limit - used
+      const hold =
+        beforeReceipts && receipts.length
+          ? reserve(room - record(item, '[read_history]', true).size - 3)
+          : 0
+      row = preview(item, room - hold)
+    }
     if (used + row.size > limit) {
       skipped.push(item.id)
       return
     }
     used += row.size
+    if (row.referenceOnly) references.push(item.id)
     if (row.preview) previews.push(item.id)
     records.push(row.text)
     selected.push(item.id)
@@ -117,14 +157,15 @@ export function frame(input: Selection): Frame {
       skipped.push(k.id)
       continue
     }
+    if (k.mode === 'full') fullRequested.add(item.id)
     items.push({ p: rank[k.priority], item })
   }
   for (const item of input.recent.filter((r) => r.kind !== 'tool_result')) items.push({ p: 2, item })
   items.sort((a, b) => b.p - a.p)
   // A small preceding response can contain the question that motivated the
   // pending reads. Keep it as quoted evidence, never as active instructions.
-  if (unread.length && input.preceding) optional(input.preceding)
-  for (const c of items) if (c.p === rank.high) optional(c.item)
+  if (unread.length && input.preceding) optional(input.preceding, true)
+  for (const c of items) if (c.p === rank.high) optional(c.item, true)
   // Spend the remaining room on complete answers first. Allocation by extra
   // cost maximizes the number that fit, without changing their display order.
   for (const slot of [...unread].sort((a, b) => a.extra - b.extra)) {
@@ -132,32 +173,23 @@ export function frame(input: Selection): Frame {
     used += slot.extra
     slot.row = slot.full
   }
-  const receipts = input.receipts ?? []
   // Budget for the longest visibility label before allocating optional previews.
-  used += fitExecution(receipts, { selected: [], previews: [] }, limit - used, cost).size
+  used += reserve(limit - used)
   let deferred = unread.filter((slot) => slot.row.preview).length
   for (const slot of unread) {
     if (slot.row.preview) {
       previews.push(slot.item.id)
       const allowance = slot.row.size + Math.floor((limit - used) / deferred--)
-      let lo = 24,
-        hi = Math.min(2400, slot.item.body.length - 1)
-      while (lo <= hi) {
-        const mid = Math.floor((lo + hi) / 2)
-        const proposed = record(slot.item, excerpt(slot.item.body, mid), true)
-        if (proposed.size <= allowance) {
-          used += proposed.size - slot.row.size
-          slot.row = proposed
-          lo = mid + 1
-        } else hi = mid - 1
-      }
+      const next = preview(slot.item, allowance)
+      used += next.size - slot.row.size
+      slot.row = next
+      if (next.referenceOnly) references.push(slot.item.id)
     }
     records[slot.index] = slot.row.text
   }
   for (const c of items) if (c.p !== rank.high) optional(c.item)
   const contentCost = fixed + cost(make(limit))
   if (contentCost > limit) throw hardError()
-  const references = unread.filter((slot) => slot.row.referenceOnly).map((slot) => slot.item.id)
   const execution = fitExecution(receipts, { selected, previews, references }, limit - contentCost, cost)
   const initial = contentCost + execution.size
   return { initial, text: make(initial), selected, previews, skipped, execution: execution.text }
@@ -273,7 +305,7 @@ export async function rebuild(req: Request) {
         item &&
         item.kind === 'tool_result' &&
         !event.data.message.isError &&
-        item.body.length <= 2400 &&
+        item.body.length <= previewChars &&
         item.name !== 'new_context'
       )
         preceding = item

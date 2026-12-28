@@ -1,5 +1,6 @@
 import { bootFixture } from './harness.mjs'
 import assert from 'node:assert/strict'
+import { writeFileSync } from 'node:fs'
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
 let i = 0
@@ -299,6 +300,54 @@ try {
     1,
   )
   console.log('Opening question archived, latest instruction delivered exactly once.')
+  // Use the native reader, actual tool schema and per-session history IDs.
+  const files = ['sample-auto.log', 'sample-full.log']
+  for (const [i, file] of files.entries())
+    writeFileSync(
+      file,
+      'part-'.repeat(50).concat('\n').repeat(28) +
+        'MIDDLE-' +
+        i +
+        '\n' +
+        'tail-'.repeat(50).concat('\n').repeat(28),
+    )
+  let ids = []
+  queue.push(
+    files.map((file_path) => tool('read', { file_path })),
+    async () => {
+      await h.sync(bulk.session)
+      const results = (await bulk.session.readEvents()).filter((e) => e.type === 'tool/result').slice(-2)
+      ids = results.map((e) => h.byEvent(e.seq).id)
+      return tool('new_context', {
+        handoff: { progress: 'read two records', next_step: 'look up the first record' },
+        keep: [
+          { id: ids[0], priority: 'high' },
+          { id: ids[1], priority: 'high', mode: 'full' },
+        ],
+      })
+    },
+    async () => {
+      const doc = calls.at(-1).messages.find((m) => m.source.kind === 'compact-checkpoint')
+      const records = doc.content[0].text
+        .split('\n')
+        .filter((line) => line.startsWith('{"id":'))
+        .map((l) => JSON.parse(l))
+      const [a, b] = ids.map((id) => records.find((r) => r.id === id))
+      assert.ok(a.preview && !a.body.includes('MIDDLE-0'))
+      assert.ok(!b.preview && b.body === h.find(b.id).body && b.body.includes('MIDDLE-1'))
+      assert.ok(doc.content.at(-1).text.includes('read ok preview ' + a.id))
+      assert.ok(doc.content.at(-1).text.includes('read ok full ' + b.id))
+      const offset = h.find(a.id).body.indexOf('MIDDLE-0')
+      assert.ok(offset > 0)
+      return tool('read_history', { id: a.id, offset, length: 8 })
+    },
+    reply('checked'),
+  )
+  const resultLog = await send(bulk, 'Compare automatic and explicit retention for these two files.')
+  const result = resultLog.findLast((e) => e.type === 'tool/result').data.message
+  assert.ok(result.content.some((b) => b.type === 'text' && b.text.includes('MIDDLE-0')))
+  assert.equal(queue.length, 0)
+  console.log('Native reader, automatic preview, explicit full and exact history lookup passed.')
 } finally {
   await handle?.dispose()
   await ctx.fiber.dispose()

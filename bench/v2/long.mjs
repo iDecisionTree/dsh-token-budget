@@ -6,13 +6,19 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import { bootFixture } from '../../scripts/harness.mjs'
 import { scenario, grade, parse } from '../tasks.mjs'
 import { getText } from './freeze.mjs'
-import { release, checkBuild, tag, statusSummary } from '../v4/arm.mjs'
+import { retention, release, checkBuild, tag, statusSummary } from '../v4/arm.mjs'
 const growthFlag = process.argv.find((s) => s.startsWith('--growth='))
 if (release) assert.ok(growthFlag)
 const growth = growthFlag ? Number(growthFlag.slice(9)) : 384
 assert.ok([256, 320, 384].includes(growth))
 const { read, log, measure, live, spend } = await import(
-  release ? '../v4/ledger.mjs' : growthFlag ? '../v3/ledger.mjs' : './ledger.mjs'
+  retention
+    ? '../v5/ledger.mjs'
+    : release
+      ? '../v4/ledger.mjs'
+      : growthFlag
+        ? '../v3/ledger.mjs'
+        : './ledger.mjs'
 )
 
 const key = process.argv[2]

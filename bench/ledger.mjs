@@ -3,8 +3,8 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 export function createLedger(version) {
-  assert.ok(['v2', 'v3', 'v4'].includes(version))
-  const low = version === 'v4'
+  assert.ok(['v2', 'v3', 'v4', 'v5'].includes(version))
+  const low = version === 'v4' || version === 'v5'
   const scale = low ? 0.5 : 1
   const cap = low ? 10 : 20
   const root = fileURLToPath(new URL('../.scratch/' + version + '/', import.meta.url))

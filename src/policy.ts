@@ -47,7 +47,10 @@ export function budget(s: Settings, used: number, base: number, capacity = Infin
 }
 
 export type Priority = 'high' | 'medium' | 'low'
-export type Keep = { id: string; priority: Priority }
+// Priority orders admission. Full text is an independent, best-effort request.
+export type Keep = { id: string; priority: Priority; mode?: 'auto' | 'full' }
+export const largeResultChars = 8192
+export const previewChars = 2400
 export interface Handoff {
   progress: string
   next_step: string
