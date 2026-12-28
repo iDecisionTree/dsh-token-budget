@@ -1,3 +1,4 @@
 * text=auto eol=lf
 *.png binary
 *.zip binary
+/lib/*.js text eol=lf linguist-generated=true

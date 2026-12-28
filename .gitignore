@@ -1,6 +1,10 @@
 node_modules/
 dist/
-lib/
+# GitHub installs load these three prebuilt entry points without a build step.
+/lib/*
+!/lib/index.js
+!/lib/agent.js
+!/lib/client.js
 *.tgz
 *.log
 *.sqlite*
