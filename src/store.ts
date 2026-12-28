@@ -78,6 +78,7 @@ export class History {
   base=0
   warned=0
   turn:number|null=null
+  untagged:string[]=[]
   locked=false
   lastCheckpoint=-1
   lastTransfer?: {turn:number|null;data:Transfer;seq:number}
@@ -117,7 +118,7 @@ export class History {
         db.exec("INSERT INTO history_fts(history_fts) VALUES('delete-all'); DELETE FROM events; DELETE FROM windows; DELETE FROM note_versions; DELETE FROM refs;")
         this.win=1;this.base=0;this.turn=null;this.warned=0;this.locked=false;this.lastTransfer=undefined
         this.lastCheckpoint=-1
-        this.pending.clear()
+        this.untagged=[];this.pending.clear()
       }
       const insert=db.prepare('INSERT INTO events(id,win,seq,kind,name,body) VALUES(?,?,?,?,?,?)')
       const index=db.prepare('INSERT INTO history_fts(rowid,body) VALUES(?,?)')
@@ -137,7 +138,7 @@ export class History {
             const m=e.data, body=plain(m.content)
             if(m.source.kind==='compact-checkpoint'){
               // Derive the cursor from the replacement itself, never from a speculative summary.
-              this.win++;this.warned=0;this.lastTransfer=undefined;this.lastCheckpoint=seq
+              this.untagged=[];this.win++;this.warned=0;this.lastTransfer=undefined;this.lastCheckpoint=seq
               const header=/^<tb-window base="(\d+)">/.exec(body)
               this.base=header?Number(header[1]):0
               db.prepare('INSERT INTO windows VALUES(?,?,?,?)').run(this.win,seq,this.base,header?'local':'compact')
@@ -150,6 +151,7 @@ export class History {
             break
           }
           case 'assistant/message':{
+            this.untagged=[]
             const body=plain(e.data.message.content)
             if(body)add(eid,seq,'assistant',body)
             break
@@ -166,6 +168,7 @@ export class History {
             const id=ref(this.win,call?.seq??seq,!!call)
             const body=plain(d.message.content)
             const prefix='[ref:'+id+']\n'
+            if(!body.startsWith('[ref:'+id+']'))this.untagged.push((call?.name??'result')+'='+id)
             add(id,seq,'tool_result',body.startsWith(prefix)?body.slice(prefix.length):body,call?.name)
             const meta=toolMeta(e)
             if(call?.name==='write_note'&&validNote(meta?.note)){
@@ -190,6 +193,12 @@ export class History {
   callRef(callId:string){
     const call=this.pending.get(callId)
     if(call)return ref(this.win,call.seq,true)
+  }
+  users():Item[]{
+    return this.db.prepare("SELECT * FROM events WHERE kind='user' ORDER BY seq").all() as unknown as Item[]
+  }
+  byEvent(seq:number):Item|undefined{
+    return this.db.prepare("SELECT * FROM events WHERE seq=? AND kind!='note' LIMIT 1").get(seq) as Item|undefined
   }
   find(id:string): Item | undefined {
     if(/^n\d+$/.test(id)){
