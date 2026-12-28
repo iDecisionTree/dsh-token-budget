@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>512K 长任务 · 请求轨迹</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: light-dark(#f7f8fa, #10171e);
+        --paper: light-dark(#fff, #17212d);
+        --ink: light-dark(#152b40, #edf4fa);
+        --muted: light-dark(#546879, #b3c3d2);
+        --line: light-dark(#dce4e9, #354351);
+        --accent: light-dark(#155649, #a0e1c8);
+        --hit: light-dark(#3171ae, #78b7ec);
+        --miss: light-dark(#d8782c, #f2a968);
+        --hint: light-dark(#e7f3ed, #163b37);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          14px/1.55 system-ui,
+          'Microsoft YaHei',
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      main {
+        max-width: 1080px;
+        padding: 30px 34px 40px;
+        margin: auto;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(23px, 3.4vw, 33px);
+        font-weight: 660;
+        letter-spacing: -0.04em;
+      }
+      h2 {
+        font-size: 17px;
+        font-weight: 650;
+      }
+      small,
+      .meta,
+      footer {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .kicker {
+        font:
+          600 11px/1.8 Consolas,
+          monospace;
+        letter-spacing: 0.15em;
+        color: var(--accent);
+      }
+      header,
+      nav,
+      .row,
+      .legend {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      nav {
+        margin: 20px 0 14px;
+      }
+      button {
+        color: inherit;
+        cursor: pointer;
+        font: inherit;
+        border: 0;
+        background: none;
+        padding: 7px 14px;
+        border-radius: 6px;
+      }
+      button:focus-visible {
+        outline: 3px solid var(--miss);
+        outline-offset: 2px;
+      }
+      .group {
+        display: flex;
+        padding: 3px;
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        gap: 2px;
+      }
+      .group button[aria-pressed='true'] {
+        background: var(--ink);
+        color: var(--paper);
+        font-weight: 600;
+      }
+      section {
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 19px 22px;
+        margin-bottom: 14px;
+      }
+      .legend {
+        justify-content: start;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .swatch {
+        display: inline-block;
+        width: 11px;
+        height: 11px;
+        border-radius: 2px;
+        margin-right: 5px;
+        vertical-align: -1px;
+      }
+      .note {
+        margin-top: 14px;
+        padding: 10px 14px;
+        background: var(--hint);
+        color: var(--accent);
+        font-weight: 500;
+        border-radius: 6px;
+      }
+      #plots {
+        margin: 6px 0 12px;
+      }
+      .plot {
+        padding-top: 14px;
+      }
+      .plot + .plot {
+        margin-top: 6px;
+        border-top: 1px solid var(--line);
+      }
+      .plot .row {
+        margin-bottom: 10px;
+        line-height: 1.4;
+      }
+      .chart {
+        position: relative;
+        height: 135px;
+        margin: 0 0 31px 48px;
+        display: grid;
+        grid-auto-flow: column;
+      }
+      .tick {
+        position: absolute;
+        left: 0;
+        right: 0;
+        border-top: 1px dashed var(--line);
+        pointer-events: none;
+      }
+      .tick b {
+        position: absolute;
+        right: calc(100% + 10px);
+        font-weight: 400;
+        font-size: 11px;
+        transform: translateY(-55%);
+        color: var(--muted);
+      }
+      .step {
+        display: flex;
+        position: relative;
+        justify-content: center;
+        border-right: 1px solid var(--line);
+        padding-inline: 3%;
+        min-width: 0;
+      }
+      .step:first-of-type {
+        border-left: 1px solid var(--line);
+      }
+      .step .name {
+        position: absolute;
+        top: calc(100% + 3px);
+        font-size: 12px;
+        color: var(--muted);
+        white-space: nowrap;
+      }
+      .step button {
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        position: relative;
+        align-items: stretch;
+        border-radius: 0;
+        flex: 1;
+        padding: 0 2px;
+        min-width: 0;
+        max-width: 40px;
+      }
+      .step button[aria-pressed='true'],
+      .step button:hover {
+        background: var(--hint);
+      }
+      .step button[aria-pressed='true']::after {
+        content: '';
+        position: absolute;
+        bottom: -2px;
+        left: 10%;
+        right: 10%;
+        height: 3px;
+        background: var(--ink);
+      }
+      .hit {
+        background: var(--hit);
+      }
+      .miss {
+        background: var(--miss);
+      }
+      .symbol {
+        position: absolute;
+        align-self: center;
+        font-size: 11px;
+        color: var(--accent);
+        font-weight: 650;
+        top: -1px;
+      }
+      #focus {
+        display: grid;
+        grid-template-columns: 1.6fr repeat(5, 1fr);
+        align-items: center;
+        gap: 9px;
+        border-top: 1px solid var(--line);
+        padding-top: 12px;
+      }
+      #focus strong {
+        display: block;
+        font-weight: 600;
+        font-size: 15px;
+        overflow-wrap: anywhere;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        white-space: nowrap;
+      }
+      th,
+      td {
+        font-weight: 420;
+        text-align: right;
+        padding: 9px 7px;
+        border-bottom: 1px solid var(--line);
+        font-size: 13px;
+      }
+      tr:last-child td {
+        border: 0;
+      }
+      th {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      th:first-child,
+      td:first-child {
+        text-align: left;
+        padding-left: 0;
+      }
+      td:first-child {
+        font-weight: 600;
+      }
+      .scroll {
+        overflow: auto;
+        margin-top: 6px;
+      }
+      footer {
+        padding: 0 4px;
+      }
+      @media (max-width: 760px) {
+        main {
+          padding: 16px 10px;
+        }
+        section {
+          padding: 14px 12px;
+        }
+        #focus {
+          grid-template-columns: 1.6fr 1fr 1fr;
+        }
+        .step button {
+          padding: 0 1px;
+        }
+        .chart {
+          margin-left: 33px;
+          height: 118px;
+        }
+        .tick b {
+          right: calc(100% + 4px);
+          font-size: 10px;
+        }
+        .step .name {
+          font-size: 10px;
+        }
+        .group button {
+          font-size: 13px;
+          padding: 8px 9px;
+        }
+        .plot .row {
+          gap: 3px;
+        }
+        .symbol {
+          font-size: 9px;
+        }
+        .legend {
+          gap: 8px;
+        }
+        .note {
+          font-size: 13px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <div class="kicker">DSH / DEEPSEEK FLASH</div>
+          <h1>512K 长任务对照</h1>
+        </div>
+        <span class="meta"><span id="day"></span> &nbsp; · &nbsp; 3 组配对 &nbsp; · &nbsp; High</span>
+      </header>
+      <nav>
+        <div class="group" id="cases" aria-label="任务">
+          <button data-id="A">A 仓库补货</button><button data-id="B">B 队列调度</button
+          ><button data-id="C">C 缓存淘汰</button>
+        </div>
+        <div class="group" id="modes" aria-label="实验路径">
+          <button data-id="main">原始运行</button><button data-id="matched">漏批后重发一次</button>
+        </div>
+      </nav>
+      <section>
+        <div class="row">
+          <h2>每次请求的输入量</h2>
+          <div class="legend">
+            <span><i class="swatch hit"></i>缓存命中</span><span><i class="swatch miss"></i>未命中</span
+            ><span>◆ 原生摘要 / 换窗调用</span>
+          </div>
+        </div>
+        <p id="note" class="note"></p>
+        <div id="plots"></div>
+        <div id="focus" aria-live="polite"></div>
+      </section>
+      <section>
+        <div class="row">
+          <h2>所选路径合计</h2>
+          <small>高峰价估算 · 时间不含批间等待</small>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>预设</th>
+                <th>读到的文件</th>
+                <th>输入</th>
+                <th>未命中</th>
+                <th>命中率</th>
+                <th>输出</th>
+                <th>耗时</th>
+                <th>费用</th>
+                <th>复核取值</th>
+                <th>复核计算</th>
+              </tr>
+            </thead>
+            <tbody id="totals"></tbody>
+          </table>
+        </div>
+      </section>
+      <footer>
+        每根柱对应一次 API
+        请求，按任务阶段对齐。选择柱子可查看详情。重发路径计入原始失败和补做，后续使用该分支的实测值。独立分支代码题及校准费用另计。1K
+        = 1,024 tokens。
+      </footer>
+    </main>
+    <script id="data" type="application/json">
+      <!--PAYLOAD-->
+    </script>
+    <script>
+      const get = (id) => document.getElementById(id)
+      const data = JSON.parse(get('data').textContent)
+      get('day').textContent = data.day
+      const presets = ['Standard', 'Token Budget']
+      const labels = ['开场', '1', '2', '3', '4', '5', '6', '7', '末题', '复核']
+      const idx = (r) =>
+        r.id.endsWith('early')
+          ? 0
+          : r.id.endsWith('late')
+            ? 8
+            : r.id.endsWith('review')
+              ? 9
+              : Number(r.id.at(-1))
+      const fmt = (n) => n.toLocaleString('en-US'),
+        rate = (n) => n.toFixed(2) + '%',
+        sec = (n) => (n / 1000).toFixed(1) + ' s'
+      const mark = (r) => r.purpose === 'compaction' || r.tools.includes('new_context')
+      function title(r) {
+        if (r.purpose === 'compaction') return '原生摘要'
+        if (r.tools.includes('new_context')) return '换窗交接'
+        if (r.tools.includes('read')) return '发起文件读取'
+        if (r.tools.length) return '查找历史与笔记'
+        return '模型作答'
+      }
+      let key = 'A',
+        mode = 'main'
+      function select(b, i, n, r) {
+        document
+          .querySelectorAll('.step button')
+          .forEach((el) => el.setAttribute('aria-pressed', el === b))
+        get('focus').innerHTML = [
+          [presets[i] + ' · 请求 ' + (n + 1), title(r)],
+          ['输入', fmt(r.input)],
+          ['未命中', fmt(r.input - r.hit)],
+          ['命中率', rate((100 * r.hit) / r.input)],
+          ['输出', fmt(r.output)],
+          ['请求耗时', sec(r.ms)],
+        ]
+          .map(([k, v]) => '<div><small>' + k + '</small><strong>' + v + '</strong></div>')
+          .join('')
+      }
+      function show() {
+        const rows = data[key][mode]
+        document
+          .querySelectorAll('nav button')
+          .forEach((el) => el.setAttribute('aria-pressed', [key, mode].includes(el.dataset.id)))
+        const repeated = data[key].checks.find(
+          (c) => c.preset === 'token-budget' && c.exactRepeatOfEarly,
+        )
+        const native = rows[0].calls.find((r) => r.purpose === 'compaction')
+        const retry = rows.flatMap((o) => o.calls).find((r) => r.id.startsWith('repeat-'))
+        const coverage =
+          'Standard 读到 ' + rows[0].files + ' 份文件，插件读到 ' + rows[1].files + ' 份。'
+        get('note').textContent =
+          mode === 'main'
+            ? (repeated ? '第 ' + repeated.stage.slice(5) + ' 批换窗后，插件重复回答开场题。' : '') +
+              (native ? 'Standard 在第 ' + idx(native) + ' 批生成摘要。' : '') +
+              coverage
+            : (retry ? '从漏批后重发一次第 ' + idx(retry) + ' 批原题。' : '') + coverage
+        get('totals').innerHTML = rows
+          .map(
+            (o, i) =>
+              '<tr>' +
+              [
+                presets[i],
+                o.files + '/35',
+                fmt(o.input),
+                fmt(o.miss),
+                rate(o.hitPct),
+                fmt(o.output),
+                sec(o.totalMs),
+                '¥' + o.peakCny.toFixed(3),
+                o.picks + '/14',
+                o.audit + '/4',
+              ]
+                .map((x) => '<td>' + x + '</td>')
+                .join('') +
+              '</tr>',
+          )
+          .join('')
+        const cols = labels
+          .map(
+            (_, j) =>
+              Math.max(1.7, ...rows.map((o) => o.calls.filter((r) => idx(r) === j).length)) + 'fr',
+          )
+          .join(' ')
+        get('plots').replaceChildren()
+        let initial
+        rows.forEach((o, i) => {
+          const line = document.createElement('div')
+          line.className = 'plot'
+          line.innerHTML =
+            '<div class="row"><strong>' +
+            presets[i] +
+            '</strong><small>' +
+            o.calls.length +
+            ' 次请求 · 峰值 ' +
+            fmt(Math.max(...o.calls.map((r) => r.input))) +
+            '</small></div>'
+          const grid = document.createElement('div')
+          grid.className = 'chart'
+          grid.style.gridTemplateColumns = cols
+          grid.innerHTML = [0, 128, 256, 384, 512]
+            .map(
+              (t) =>
+                '<span class="tick" style="bottom:' + (t / 512) * 100 + '%"><b>' + t + 'K</b></span>',
+            )
+            .join('')
+          labels.forEach((name, j) => {
+            const step = document.createElement('div')
+            step.className = 'step'
+            step.innerHTML = '<span class="name">' + name + '</span>'
+            o.calls.forEach((r, n) => {
+              if (idx(r) !== j) return
+              const button = document.createElement('button')
+              button.setAttribute(
+                'aria-label',
+                presets[i] +
+                  ' 请求 ' +
+                  (n + 1) +
+                  ' ' +
+                  title(r) +
+                  ' 输入 ' +
+                  r.input +
+                  '，命中 ' +
+                  r.hit,
+              )
+              button.innerHTML =
+                (mark(r) ? '<span class="symbol">◆</span>' : '') +
+                '<span class="miss" style="height:' +
+                ((r.input - r.hit) / 524288) * 100 +
+                '%"></span><span class="hit" style="height:' +
+                (r.hit / 524288) * 100 +
+                '%"></span>'
+              const activate = () => select(button, i, n, r)
+              button.onclick = activate
+              button.onfocus = activate
+              step.append(button)
+              if (!initial || (i === 1 && mark(r))) initial = activate
+            })
+            grid.append(step)
+          })
+          line.append(grid)
+          get('plots').append(line)
+        })
+        initial?.()
+      }
+      get('cases').onclick = (e) => {
+        if (e.target.dataset.id) {
+          key = e.target.dataset.id
+          show()
+        }
+      }
+      get('modes').onclick = (e) => {
+        if (e.target.dataset.id) {
+          mode = e.target.dataset.id
+          show()
+        }
+      }
+      show()
+    </script>
+  </body>
+</html>

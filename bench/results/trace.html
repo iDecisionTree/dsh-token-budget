@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>512K 长任务 · 请求轨迹</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: light-dark(#f7f8fa, #10171e);
+        --paper: light-dark(#fff, #17212d);
+        --ink: light-dark(#152b40, #edf4fa);
+        --muted: light-dark(#546879, #b3c3d2);
+        --line: light-dark(#dce4e9, #354351);
+        --accent: light-dark(#155649, #a0e1c8);
+        --hit: light-dark(#3171ae, #78b7ec);
+        --miss: light-dark(#d8782c, #f2a968);
+        --hint: light-dark(#e7f3ed, #163b37);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          14px/1.55 system-ui,
+          'Microsoft YaHei',
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      main {
+        max-width: 1080px;
+        padding: 30px 34px 40px;
+        margin: auto;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(23px, 3.4vw, 33px);
+        font-weight: 660;
+        letter-spacing: -0.04em;
+      }
+      h2 {
+        font-size: 17px;
+        font-weight: 650;
+      }
+      small,
+      .meta,
+      footer {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .kicker {
+        font:
+          600 11px/1.8 Consolas,
+          monospace;
+        letter-spacing: 0.15em;
+        color: var(--accent);
+      }
+      header,
+      nav,
+      .row,
+      .legend {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      nav {
+        margin: 20px 0 14px;
+      }
+      button {
+        color: inherit;
+        cursor: pointer;
+        font: inherit;
+        border: 0;
+        background: none;
+        padding: 7px 14px;
+        border-radius: 6px;
+      }
+      button:focus-visible {
+        outline: 3px solid var(--miss);
+        outline-offset: 2px;
+      }
+      .group {
+        display: flex;
+        padding: 3px;
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        gap: 2px;
+      }
+      .group button[aria-pressed='true'] {
+        background: var(--ink);
+        color: var(--paper);
+        font-weight: 600;
+      }
+      section {
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 19px 22px;
+        margin-bottom: 14px;
+      }
+      .legend {
+        justify-content: start;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .swatch {
+        display: inline-block;
+        width: 11px;
+        height: 11px;
+        border-radius: 2px;
+        margin-right: 5px;
+        vertical-align: -1px;
+      }
+      .note {
+        margin-top: 14px;
+        padding: 10px 14px;
+        background: var(--hint);
+        color: var(--accent);
+        font-weight: 500;
+        border-radius: 6px;
+      }
+      #plots {
+        margin: 6px 0 12px;
+      }
+      .plot {
+        padding-top: 14px;
+      }
+      .plot + .plot {
+        margin-top: 6px;
+        border-top: 1px solid var(--line);
+      }
+      .plot .row {
+        margin-bottom: 10px;
+        line-height: 1.4;
+      }
+      .chart {
+        position: relative;
+        height: 135px;
+        margin: 0 0 31px 48px;
+        display: grid;
+        grid-auto-flow: column;
+      }
+      .tick {
+        position: absolute;
+        left: 0;
+        right: 0;
+        border-top: 1px dashed var(--line);
+        pointer-events: none;
+      }
+      .tick b {
+        position: absolute;
+        right: calc(100% + 10px);
+        font-weight: 400;
+        font-size: 11px;
+        transform: translateY(-55%);
+        color: var(--muted);
+      }
+      .step {
+        display: flex;
+        position: relative;
+        justify-content: center;
+        border-right: 1px solid var(--line);
+        padding-inline: 3%;
+        min-width: 0;
+      }
+      .step:first-of-type {
+        border-left: 1px solid var(--line);
+      }
+      .step .name {
+        position: absolute;
+        top: calc(100% + 3px);
+        font-size: 12px;
+        color: var(--muted);
+        white-space: nowrap;
+      }
+      .step button {
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        position: relative;
+        align-items: stretch;
+        border-radius: 0;
+        flex: 1;
+        padding: 0 2px;
+        min-width: 0;
+        max-width: 40px;
+      }
+      .step button[aria-pressed='true'],
+      .step button:hover {
+        background: var(--hint);
+      }
+      .step button[aria-pressed='true']::after {
+        content: '';
+        position: absolute;
+        bottom: -2px;
+        left: 10%;
+        right: 10%;
+        height: 3px;
+        background: var(--ink);
+      }
+      .hit {
+        background: var(--hit);
+      }
+      .miss {
+        background: var(--miss);
+      }
+      .symbol {
+        position: absolute;
+        align-self: center;
+        font-size: 11px;
+        color: var(--accent);
+        font-weight: 650;
+        top: -1px;
+      }
+      #focus {
+        display: grid;
+        grid-template-columns: 1.6fr repeat(5, 1fr);
+        align-items: center;
+        gap: 9px;
+        border-top: 1px solid var(--line);
+        padding-top: 12px;
+      }
+      #focus strong {
+        display: block;
+        font-weight: 600;
+        font-size: 15px;
+        overflow-wrap: anywhere;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        white-space: nowrap;
+      }
+      th,
+      td {
+        font-weight: 420;
+        text-align: right;
+        padding: 9px 7px;
+        border-bottom: 1px solid var(--line);
+        font-size: 13px;
+      }
+      tr:last-child td {
+        border: 0;
+      }
+      th {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      th:first-child,
+      td:first-child {
+        text-align: left;
+        padding-left: 0;
+      }
+      td:first-child {
+        font-weight: 600;
+      }
+      .scroll {
+        overflow: auto;
+        margin-top: 6px;
+      }
+      footer {
+        padding: 0 4px;
+      }
+      @media (max-width: 760px) {
+        main {
+          padding: 16px 10px;
+        }
+        section {
+          padding: 14px 12px;
+        }
+        #focus {
+          grid-template-columns: 1.6fr 1fr 1fr;
+        }
+        .step button {
+          padding: 0 1px;
+        }
+        .chart {
+          margin-left: 33px;
+          height: 118px;
+        }
+        .tick b {
+          right: calc(100% + 4px);
+          font-size: 10px;
+        }
+        .step .name {
+          font-size: 10px;
+        }
+        .group button {
+          font-size: 13px;
+          padding: 8px 9px;
+        }
+        .plot .row {
+          gap: 3px;
+        }
+        .symbol {
+          font-size: 9px;
+        }
+        .legend {
+          gap: 8px;
+        }
+        .note {
+          font-size: 13px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <div class="kicker">DSH / DEEPSEEK FLASH</div>
+          <h1>512K 长任务对照</h1>
+        </div>
+        <span class="meta"><span id="day"></span> &nbsp; · &nbsp; 3 组配对 &nbsp; · &nbsp; High</span>
+      </header>
+      <nav>
+        <div class="group" id="cases" aria-label="任务">
+          <button data-id="A">A 仓库补货</button><button data-id="B">B 队列调度</button
+          ><button data-id="C">C 缓存淘汰</button>
+        </div>
+        <div class="group" id="modes" aria-label="实验路径">
+          <button data-id="main">原始运行</button><button data-id="matched">漏批后重发一次</button>
+        </div>
+      </nav>
+      <section>
+        <div class="row">
+          <h2>每次请求的输入量</h2>
+          <div class="legend">
+            <span><i class="swatch hit"></i>缓存命中</span><span><i class="swatch miss"></i>未命中</span
+            ><span>◆ 原生摘要 / 换窗调用</span>
+          </div>
+        </div>
+        <p id="note" class="note"></p>
+        <div id="plots"></div>
+        <div id="focus" aria-live="polite"></div>
+      </section>
+      <section>
+        <div class="row">
+          <h2>所选路径合计</h2>
+          <small>高峰价估算 · 时间不含批间等待</small>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>预设</th>
+                <th>读到的文件</th>
+                <th>输入</th>
+                <th>未命中</th>
+                <th>命中率</th>
+                <th>输出</th>
+                <th>耗时</th>
+                <th>费用</th>
+                <th>复核取值</th>
+                <th>复核计算</th>
+              </tr>
+            </thead>
+            <tbody id="totals"></tbody>
+          </table>
+        </div>
+      </section>
+      <footer>
+        每根柱对应一次 API
+        请求，按任务阶段对齐。选择柱子可查看详情。重发路径计入原始失败和补做，后续使用该分支的实测值。独立分支代码题及校准费用另计。1K
+        = 1,024 tokens。
+      </footer>
+    </main>
+    <script id="data" type="application/json">
+      {"day":"2026.12.28","A":{"checks":[{"key":"A","preset":"standard","stage":"batch6","outputKeysMatch":true,"exactRepeatOfEarly":false,"earlyValuesRepeated":false},{"key":"A","preset":"token-budget","stage":"batch5","outputKeysMatch":false,"exactRepeatOfEarly":true,"earlyValuesRepeated":true,"openingTaskQuoted":false,"openingRequestReplaced":false,"openingAnswerReplaced":true,"activeRequestReplaced":true,"activeRequestInQuote":true,"quotesMarkedUntrusted":true,"currentFilesQuoted":true,"nextStepContainsFiles":true,"nextStepMentionsRead":true,"toolResults":0}],"main":[{"totalMs":33583,"files":35,"picks":12,"audit":2,"input":4147831,"hitPct":84.042768,"peakCny":1.516924,"output":6716,"miss":661879,"calls":[{"id":"early","purpose":"main","hit":0,"input":7727,"output":793,"first":1131,"ms":3011,"tools":[],"cost":0.021798},{"id":"batch1","purpose":"main","hit":8448,"input":8715,"output":202,"first":597,"ms":1175,"tools":["read","read","read","read","read"],"cost":0.002488},{"id":"batch1","purpose":"main","hit":8832,"input":98541,"output":548,"first":711,"ms":1941,"tools":[],"cost":0.184155},{"id":"batch2","purpose":"main","hit":99072,"input":99284,"output":196,"first":927,"ms":1447,"tools":["read","read","read","read","read"],"cost":0.005955},{"id":"batch2","purpose":"main","hit":99456,"input":189104,"output":403,"first":887,"ms":1728,"tools":[],"cost":0.186498},{"id":"batch3","purpose":"main","hit":189440,"input":189702,"output":189,"first":839,"ms":1269,"tools":["read","read","read","read","read"],"cost":0.009614},{"id":"batch3","purpose":"main","hit":189824,"input":279515,"output":380,"first":953,"ms":1776,"tools":[],"cost":0.190015},{"id":"batch4","purpose":"main","hit":279808,"input":280090,"output":203,"first":529,"ms":1288,"tools":["read","read","read","read","read"],"cost":0.01338},{"id":"batch4","purpose":"main","hit":280192,"input":369917,"output":314,"first":956,"ms":1653,"tools":[],"cost":0.19317},{"id":"batch5","purpose":"main","hit":370176,"input":370426,"output":190,"first":422,"ms":934,"tools":["read","read","read","read","read"],"cost":0.016827},{"id":"batch5","purpose":"main","hit":370560,"input":460240,"output":350,"first":1094,"ms":1946,"tools":[],"cost":0.196982},{"id":"batch6","purpose":"main","hit":460544,"input":460785,"output":190,"first":1230,"ms":1674,"tools":["read","read","read","read","read"],"cost":0.020424},{"id":"batch6","purpose":"compaction","hit":460672,"input":460921,"output":1022,"first":894,"ms":4409,"tools":[],"cost":0.027101},{"id":"batch6","purpose":"main","hit":6528,"input":120017,"output":198,"first":989,"ms":1506,"tools":[],"cost":0.228823},{"id":"batch7","purpose":"main","hit":120192,"input":120410,"output":170,"first":531,"ms":824,"tools":["read","read","read","read","read"],"cost":0.006604},{"id":"batch7","purpose":"main","hit":120576,"input":210204,"output":215,"first":919,"ms":1476,"tools":[],"cost":0.185799},{"id":"late","purpose":"main","hit":210304,"input":210674,"output":727,"first":851,"ms":2675,"tools":[],"cost":0.014968},{"id":"review","purpose":"main","hit":211328,"input":211559,"output":426,"first":545,"ms":1676,"tools":[],"cost":0.012323}]},{"totalMs":52033,"files":30,"picks":12,"audit":0,"input":3498528,"hitPct":84.226509,"peakCny":1.303748,"output":10275,"miss":551840,"calls":[{"id":"early","purpose":"main","hit":7552,"input":8747,"output":859,"first":339,"ms":2562,"tools":[],"cost":0.009564},{"id":"batch1","purpose":"main","hit":9600,"input":9801,"output":196,"first":675,"ms":1176,"tools":["read","read","read","read","read"],"cost":0.002354},{"id":"batch1","purpose":"main","hit":9984,"input":99656,"output":569,"first":1347,"ms":2845,"tools":[],"cost":0.184295},{"id":"batch2","purpose":"main","hit":100224,"input":100420,"output":184,"first":758,"ms":1226,"tools":["read","read","read","read","read"],"cost":0.005873},{"id":"batch2","purpose":"main","hit":100480,"input":190263,"output":327,"first":1201,"ms":2010,"tools":[],"cost":0.186201},{"id":"batch3","purpose":"main","hit":190464,"input":190785,"output":192,"first":750,"ms":1209,"tools":["read","read","read","read","read"],"cost":0.009797},{"id":"batch3","purpose":"main","hit":190976,"input":280636,"output":299,"first":905,"ms":1630,"tools":[],"cost":0.189351},{"id":"batch4","purpose":"main","hit":280832,"input":281130,"output":184,"first":540,"ms":1028,"tools":["read","read","read","read","read"],"cost":0.013301},{"id":"batch4","purpose":"main","hit":281216,"input":371007,"output":300,"first":976,"ms":1670,"tools":[],"cost":0.193231},{"id":"batch5","purpose":"main","hit":371200,"input":371550,"output":504,"first":841,"ms":2599,"tools":["new_context"],"cost":0.01958},{"id":"batch5","purpose":"main","hit":7808,"input":10245,"output":904,"first":669,"ms":3415,"tools":[],"cost":0.012418},{"id":"batch6","purpose":"main","hit":11136,"input":11344,"output":190,"first":604,"ms":1028,"tools":["read","read","read","read","read"],"cost":0.002381},{"id":"batch6","purpose":"main","hit":11520,"input":101193,"output":297,"first":1116,"ms":1902,"tools":[],"cost":0.182183},{"id":"batch7","purpose":"main","hit":101376,"input":101685,"output":182,"first":617,"ms":1097,"tools":["read","read","read","read","read"],"cost":0.006129},{"id":"batch7","purpose":"main","hit":101760,"input":191526,"output":239,"first":1010,"ms":1573,"tools":[],"cost":0.185514},{"id":"late","purpose":"main","hit":191744,"input":192020,"output":571,"first":779,"ms":2285,"tools":[],"cost":0.01279},{"id":"review","purpose":"main","hit":192512,"input":192749,"output":554,"first":715,"ms":2769,"tools":["search_history","search_history"],"cost":0.012606},{"id":"review","purpose":"main","hit":193280,"input":194731,"output":714,"first":608,"ms":4048,"tools":["search_history","search_history"],"cost":0.016345},{"id":"review","purpose":"main","hit":194944,"input":197520,"output":530,"first":879,"ms":2635,"tools":["read_history","read_history","read_history","read_history"],"cost":0.01719},{"id":"review","purpose":"main","hit":198016,"input":199022,"output":1044,"first":678,"ms":5080,"tools":["search_history","search_history","read_notes"],"cost":0.018285},{"id":"review","purpose":"main","hit":200064,"input":202498,"output":1436,"first":880,"ms":6918,"tools":[],"cost":0.024359}]}],"matched":[{"totalMs":33583,"files":35,"picks":12,"audit":2,"input":4147831,"hitPct":84.042768,"peakCny":1.516924,"output":6716,"miss":661879,"calls":[{"id":"early","purpose":"main","hit":0,"input":7727,"output":793,"first":1131,"ms":3011,"tools":[],"cost":0.021798},{"id":"batch1","purpose":"main","hit":8448,"input":8715,"output":202,"first":597,"ms":1175,"tools":["read","read","read","read","read"],"cost":0.002488},{"id":"batch1","purpose":"main","hit":8832,"input":98541,"output":548,"first":711,"ms":1941,"tools":[],"cost":0.184155},{"id":"batch2","purpose":"main","hit":99072,"input":99284,"output":196,"first":927,"ms":1447,"tools":["read","read","read","read","read"],"cost":0.005955},{"id":"batch2","purpose":"main","hit":99456,"input":189104,"output":403,"first":887,"ms":1728,"tools":[],"cost":0.186498},{"id":"batch3","purpose":"main","hit":189440,"input":189702,"output":189,"first":839,"ms":1269,"tools":["read","read","read","read","read"],"cost":0.009614},{"id":"batch3","purpose":"main","hit":189824,"input":279515,"output":380,"first":953,"ms":1776,"tools":[],"cost":0.190015},{"id":"batch4","purpose":"main","hit":279808,"input":280090,"output":203,"first":529,"ms":1288,"tools":["read","read","read","read","read"],"cost":0.01338},{"id":"batch4","purpose":"main","hit":280192,"input":369917,"output":314,"first":956,"ms":1653,"tools":[],"cost":0.19317},{"id":"batch5","purpose":"main","hit":370176,"input":370426,"output":190,"first":422,"ms":934,"tools":["read","read","read","read","read"],"cost":0.016827},{"id":"batch5","purpose":"main","hit":370560,"input":460240,"output":350,"first":1094,"ms":1946,"tools":[],"cost":0.196982},{"id":"batch6","purpose":"main","hit":460544,"input":460785,"output":190,"first":1230,"ms":1674,"tools":["read","read","read","read","read"],"cost":0.020424},{"id":"batch6","purpose":"compaction","hit":460672,"input":460921,"output":1022,"first":894,"ms":4409,"tools":[],"cost":0.027101},{"id":"batch6","purpose":"main","hit":6528,"input":120017,"output":198,"first":989,"ms":1506,"tools":[],"cost":0.228823},{"id":"batch7","purpose":"main","hit":120192,"input":120410,"output":170,"first":531,"ms":824,"tools":["read","read","read","read","read"],"cost":0.006604},{"id":"batch7","purpose":"main","hit":120576,"input":210204,"output":215,"first":919,"ms":1476,"tools":[],"cost":0.185799},{"id":"late","purpose":"main","hit":210304,"input":210674,"output":727,"first":851,"ms":2675,"tools":[],"cost":0.014968},{"id":"review","purpose":"main","hit":211328,"input":211559,"output":426,"first":545,"ms":1676,"tools":[],"cost":0.012323}]},{"totalMs":37425,"files":35,"picks":14,"audit":4,"input":3359649,"hitPct":81.120855,"peakCny":1.437433,"output":7484,"miss":634273,"calls":[{"id":"early","purpose":"main","hit":7552,"input":8747,"output":859,"first":339,"ms":2562,"tools":[],"cost":0.009564},{"id":"batch1","purpose":"main","hit":9600,"input":9801,"output":196,"first":675,"ms":1176,"tools":["read","read","read","read","read"],"cost":0.002354},{"id":"batch1","purpose":"main","hit":9984,"input":99656,"output":569,"first":1347,"ms":2845,"tools":[],"cost":0.184295},{"id":"batch2","purpose":"main","hit":100224,"input":100420,"output":184,"first":758,"ms":1226,"tools":["read","read","read","read","read"],"cost":0.005873},{"id":"batch2","purpose":"main","hit":100480,"input":190263,"output":327,"first":1201,"ms":2010,"tools":[],"cost":0.186201},{"id":"batch3","purpose":"main","hit":190464,"input":190785,"output":192,"first":750,"ms":1209,"tools":["read","read","read","read","read"],"cost":0.009797},{"id":"batch3","purpose":"main","hit":190976,"input":280636,"output":299,"first":905,"ms":1630,"tools":[],"cost":0.189351},{"id":"batch4","purpose":"main","hit":280832,"input":281130,"output":184,"first":540,"ms":1028,"tools":["read","read","read","read","read"],"cost":0.013301},{"id":"batch4","purpose":"main","hit":281216,"input":371007,"output":300,"first":976,"ms":1670,"tools":[],"cost":0.193231},{"id":"batch5","purpose":"main","hit":371200,"input":371550,"output":504,"first":841,"ms":2599,"tools":["new_context"],"cost":0.01958},{"id":"batch5","purpose":"main","hit":7808,"input":10245,"output":904,"first":669,"ms":3415,"tools":[],"cost":0.012418},{"id":"repeat-batch5","purpose":"main","hit":11136,"input":11344,"output":185,"first":1553,"ms":2030,"tools":["read","read","read","read","read"],"cost":0.002341},{"id":"repeat-batch5","purpose":"main","hit":11520,"input":101188,"output":330,"first":827,"ms":1639,"tools":[],"cost":0.182437},{"id":"repeat-batch6","purpose":"main","hit":101504,"input":101713,"output":196,"first":803,"ms":1350,"tools":["read","read","read","read","read"],"cost":0.006046},{"id":"repeat-batch6","purpose":"main","hit":101888,"input":191568,"output":294,"first":1098,"ms":1858,"tools":[],"cost":0.185788},{"id":"repeat-batch7","purpose":"main","hit":191744,"input":192057,"output":180,"first":604,"ms":1012,"tools":["read","read","read","read","read"],"cost":0.009736},{"id":"repeat-batch7","purpose":"main","hit":192128,"input":281896,"output":284,"first":801,"ms":1424,"tools":[],"cost":0.189493},{"id":"repeat-late","purpose":"main","hit":282112,"input":282435,"output":615,"first":607,"ms":2092,"tools":[],"cost":0.01685},{"id":"repeat-review","purpose":"main","hit":283008,"input":283208,"output":882,"first":484,"ms":3142,"tools":[],"cost":0.018776}]}]},"B":{"checks":[{"key":"B","preset":"token-budget","stage":"batch5","outputKeysMatch":false,"exactRepeatOfEarly":true,"earlyValuesRepeated":true,"openingTaskQuoted":false,"openingRequestReplaced":false,"openingAnswerReplaced":true,"activeRequestReplaced":true,"activeRequestInQuote":true,"quotesMarkedUntrusted":true,"currentFilesQuoted":true,"nextStepContainsFiles":true,"nextStepMentionsRead":true,"toolResults":0},{"key":"B","preset":"standard","stage":"batch6","outputKeysMatch":true,"exactRepeatOfEarly":false,"earlyValuesRepeated":false}],"main":[{"totalMs":33046,"files":35,"picks":14,"audit":4,"input":4145139,"hitPct":84.202339,"peakCny":1.49949,"output":6276,"miss":654835,"calls":[{"id":"early","purpose":"main","hit":6656,"input":7727,"output":871,"first":744,"ms":3033,"tools":[],"cost":0.009376},{"id":"batch1","purpose":"main","hit":8576,"input":8793,"output":189,"first":365,"ms":841,"tools":["read","read","read","read","read"],"cost":0.002289},{"id":"batch1","purpose":"main","hit":8960,"input":98606,"output":374,"first":766,"ms":1922,"tools":[],"cost":0.182642},{"id":"batch2","purpose":"main","hit":98944,"input":99175,"output":186,"first":809,"ms":1273,"tools":["read","read","read","read","read"],"cost":0.005908},{"id":"batch2","purpose":"main","hit":99328,"input":188985,"output":285,"first":734,"ms":1450,"tools":[],"cost":0.185567},{"id":"batch3","purpose":"main","hit":189184,"input":189465,"output":180,"first":664,"ms":1226,"tools":["read","read","read","read","read"],"cost":0.009569},{"id":"batch3","purpose":"main","hit":189568,"input":279269,"output":292,"first":718,"ms":1418,"tools":[],"cost":0.189321},{"id":"batch4","purpose":"main","hit":279552,"input":279756,"output":181,"first":877,"ms":1722,"tools":["read","read","read","read","read"],"cost":0.013038},{"id":"batch4","purpose":"main","hit":279936,"input":369561,"output":271,"first":973,"ms":1688,"tools":[],"cost":0.192615},{"id":"batch5","purpose":"main","hit":369792,"input":370027,"output":179,"first":991,"ms":1445,"tools":["read","read","read","read","read"],"cost":0.016694},{"id":"batch5","purpose":"main","hit":370176,"input":459830,"output":275,"first":903,"ms":1557,"tools":[],"cost":0.196315},{"id":"batch6","purpose":"main","hit":460032,"input":460300,"output":182,"first":779,"ms":1305,"tools":["read","read","read","read","read"],"cost":0.020393},{"id":"batch6","purpose":"compaction","hit":460288,"input":460436,"output":774,"first":985,"ms":3579,"tools":[],"cost":0.0249},{"id":"batch6","purpose":"main","hit":6656,"input":120027,"output":203,"first":1133,"ms":1848,"tools":[],"cost":0.228632},{"id":"batch7","purpose":"main","hit":120192,"input":120425,"output":174,"first":710,"ms":1125,"tools":["read","read","read","read","read"],"cost":0.006666},{"id":"batch7","purpose":"main","hit":120576,"input":210223,"output":190,"first":694,"ms":1155,"tools":[],"cost":0.185637},{"id":"late","purpose":"main","hit":210304,"input":210668,"output":1040,"first":690,"ms":3449,"tools":[],"cost":0.01746},{"id":"review","purpose":"main","hit":211584,"input":211866,"output":430,"first":702,"ms":1862,"tools":[],"cost":0.012467}]},{"totalMs":55849,"files":30,"picks":12,"audit":2,"input":3701890,"hitPct":85.069627,"peakCny":1.326563,"output":11898,"miss":552706,"calls":[{"id":"early","purpose":"main","hit":7680,"input":8747,"output":1232,"first":1367,"ms":4423,"tools":[],"cost":0.012297},{"id":"batch1","purpose":"main","hit":9856,"input":10174,"output":194,"first":607,"ms":1056,"tools":["read","read","read","read","read"],"cost":0.002582},{"id":"batch1","purpose":"main","hit":10368,"input":100027,"output":480,"first":817,"ms":1935,"tools":[],"cost":0.183573},{"id":"batch2","purpose":"main","hit":100480,"input":100702,"output":199,"first":459,"ms":1003,"tools":["read","read","read","read","read"],"cost":0.006055},{"id":"batch2","purpose":"main","hit":100864,"input":190560,"output":391,"first":1194,"ms":2118,"tools":[],"cost":0.186555},{"id":"batch3","purpose":"main","hit":190848,"input":191146,"output":175,"first":887,"ms":1473,"tools":["read","read","read","read","read"],"cost":0.00963},{"id":"batch3","purpose":"main","hit":191232,"input":280980,"output":362,"first":1338,"ms":2124,"tools":[],"cost":0.190041},{"id":"batch4","purpose":"main","hit":281216,"input":281537,"output":176,"first":1137,"ms":1532,"tools":["read","read","read","read","read"],"cost":0.013299},{"id":"batch4","purpose":"main","hit":281600,"input":371406,"output":408,"first":1077,"ms":2160,"tools":[],"cost":0.19414},{"id":"batch5","purpose":"main","hit":371712,"input":372057,"output":688,"first":1002,"ms":3701,"tools":["new_context"],"cost":0.021062},{"id":"batch5","purpose":"main","hit":7808,"input":10240,"output":887,"first":428,"ms":2631,"tools":[],"cost":0.012272},{"id":"batch6","purpose":"main","hit":11008,"input":11322,"output":192,"first":593,"ms":1082,"tools":["read","read","read","read","read"],"cost":0.002604},{"id":"batch6","purpose":"main","hit":11392,"input":101173,"output":317,"first":558,"ms":1495,"tools":[],"cost":0.182554},{"id":"batch7","purpose":"main","hit":101376,"input":101685,"output":176,"first":656,"ms":1121,"tools":["read","read","read","read","read"],"cost":0.006081},{"id":"batch7","purpose":"main","hit":101760,"input":191520,"output":282,"first":937,"ms":1608,"tools":[],"cost":0.185846},{"id":"late","purpose":"main","hit":191744,"input":192057,"output":859,"first":537,"ms":2840,"tools":[],"cost":0.015168},{"id":"review","purpose":"main","hit":192896,"input":193074,"output":593,"first":574,"ms":2724,"tools":["search_history","search_history","read_notes"],"cost":0.012816},{"id":"review","purpose":"main","hit":193664,"input":195284,"output":402,"first":855,"ms":1943,"tools":["search_history","read_history","read_history","read_history","read_history"],"cost":0.014203},{"id":"review","purpose":"main","hit":195584,"input":196200,"output":490,"first":607,"ms":1997,"tools":["read_history","read_history","read_history","read_history","read_history"],"cost":0.012975},{"id":"review","purpose":"main","hit":196608,"input":196809,"output":856,"first":673,"ms":4407,"tools":["search_history","search_history","search_history"],"cost":0.015114},{"id":"review","purpose":"main","hit":197632,"input":200494,"output":1438,"first":555,"ms":5903,"tools":["search_history","search_history"],"cost":0.025133},{"id":"review","purpose":"main","hit":201856,"input":204696,"output":1101,"first":861,"ms":5009,"tools":[],"cost":0.022562}]}],"matched":[{"totalMs":33046,"files":35,"picks":14,"audit":4,"input":4145139,"hitPct":84.202339,"peakCny":1.49949,"output":6276,"miss":654835,"calls":[{"id":"early","purpose":"main","hit":6656,"input":7727,"output":871,"first":744,"ms":3033,"tools":[],"cost":0.009376},{"id":"batch1","purpose":"main","hit":8576,"input":8793,"output":189,"first":365,"ms":841,"tools":["read","read","read","read","read"],"cost":0.002289},{"id":"batch1","purpose":"main","hit":8960,"input":98606,"output":374,"first":766,"ms":1922,"tools":[],"cost":0.182642},{"id":"batch2","purpose":"main","hit":98944,"input":99175,"output":186,"first":809,"ms":1273,"tools":["read","read","read","read","read"],"cost":0.005908},{"id":"batch2","purpose":"main","hit":99328,"input":188985,"output":285,"first":734,"ms":1450,"tools":[],"cost":0.185567},{"id":"batch3","purpose":"main","hit":189184,"input":189465,"output":180,"first":664,"ms":1226,"tools":["read","read","read","read","read"],"cost":0.009569},{"id":"batch3","purpose":"main","hit":189568,"input":279269,"output":292,"first":718,"ms":1418,"tools":[],"cost":0.189321},{"id":"batch4","purpose":"main","hit":279552,"input":279756,"output":181,"first":877,"ms":1722,"tools":["read","read","read","read","read"],"cost":0.013038},{"id":"batch4","purpose":"main","hit":279936,"input":369561,"output":271,"first":973,"ms":1688,"tools":[],"cost":0.192615},{"id":"batch5","purpose":"main","hit":369792,"input":370027,"output":179,"first":991,"ms":1445,"tools":["read","read","read","read","read"],"cost":0.016694},{"id":"batch5","purpose":"main","hit":370176,"input":459830,"output":275,"first":903,"ms":1557,"tools":[],"cost":0.196315},{"id":"batch6","purpose":"main","hit":460032,"input":460300,"output":182,"first":779,"ms":1305,"tools":["read","read","read","read","read"],"cost":0.020393},{"id":"batch6","purpose":"compaction","hit":460288,"input":460436,"output":774,"first":985,"ms":3579,"tools":[],"cost":0.0249},{"id":"batch6","purpose":"main","hit":6656,"input":120027,"output":203,"first":1133,"ms":1848,"tools":[],"cost":0.228632},{"id":"batch7","purpose":"main","hit":120192,"input":120425,"output":174,"first":710,"ms":1125,"tools":["read","read","read","read","read"],"cost":0.006666},{"id":"batch7","purpose":"main","hit":120576,"input":210223,"output":190,"first":694,"ms":1155,"tools":[],"cost":0.185637},{"id":"late","purpose":"main","hit":210304,"input":210668,"output":1040,"first":690,"ms":3449,"tools":[],"cost":0.01746},{"id":"review","purpose":"main","hit":211584,"input":211866,"output":430,"first":702,"ms":1862,"tools":[],"cost":0.012467}]},{"totalMs":38163,"files":35,"picks":14,"audit":4,"input":3362221,"hitPct":81.127326,"peakCny":1.439365,"output":7647,"miss":634541,"calls":[{"id":"early","purpose":"main","hit":7680,"input":8747,"output":1232,"first":1367,"ms":4423,"tools":[],"cost":0.012297},{"id":"batch1","purpose":"main","hit":9856,"input":10174,"output":194,"first":607,"ms":1056,"tools":["read","read","read","read","read"],"cost":0.002582},{"id":"batch1","purpose":"main","hit":10368,"input":100027,"output":480,"first":817,"ms":1935,"tools":[],"cost":0.183573},{"id":"batch2","purpose":"main","hit":100480,"input":100702,"output":199,"first":459,"ms":1003,"tools":["read","read","read","read","read"],"cost":0.006055},{"id":"batch2","purpose":"main","hit":100864,"input":190560,"output":391,"first":1194,"ms":2118,"tools":[],"cost":0.186555},{"id":"batch3","purpose":"main","hit":190848,"input":191146,"output":175,"first":887,"ms":1473,"tools":["read","read","read","read","read"],"cost":0.00963},{"id":"batch3","purpose":"main","hit":191232,"input":280980,"output":362,"first":1338,"ms":2124,"tools":[],"cost":0.190041},{"id":"batch4","purpose":"main","hit":281216,"input":281537,"output":176,"first":1137,"ms":1532,"tools":["read","read","read","read","read"],"cost":0.013299},{"id":"batch4","purpose":"main","hit":281600,"input":371406,"output":408,"first":1077,"ms":2160,"tools":[],"cost":0.19414},{"id":"batch5","purpose":"main","hit":371712,"input":372057,"output":688,"first":1002,"ms":3701,"tools":["new_context"],"cost":0.021062},{"id":"batch5","purpose":"main","hit":7808,"input":10240,"output":887,"first":428,"ms":2631,"tools":[],"cost":0.012272},{"id":"repeat-batch5","purpose":"main","hit":11008,"input":11322,"output":184,"first":1245,"ms":1681,"tools":["read","read","read","read","read"],"cost":0.00254},{"id":"repeat-batch5","purpose":"main","hit":11392,"input":101165,"output":224,"first":1044,"ms":1650,"tools":[],"cost":0.181794},{"id":"repeat-batch6","purpose":"main","hit":101376,"input":101584,"output":202,"first":437,"ms":1001,"tools":["read","read","read","read","read"],"cost":0.006087},{"id":"repeat-batch6","purpose":"main","hit":101760,"input":191445,"output":294,"first":737,"ms":1467,"tools":[],"cost":0.185792},{"id":"repeat-batch7","purpose":"main","hit":191616,"input":191934,"output":191,"first":871,"ms":1359,"tools":["read","read","read","read","read"],"cost":0.009829},{"id":"repeat-batch7","purpose":"main","hit":192000,"input":281784,"output":267,"first":737,"ms":1334,"tools":[],"cost":0.189384},{"id":"repeat-late","purpose":"main","hit":281984,"input":282306,"output":641,"first":572,"ms":2044,"tools":[],"cost":0.017051},{"id":"repeat-review","purpose":"main","hit":282880,"input":283105,"output":452,"first":721,"ms":1819,"tools":[],"cost":0.015381}]}]},"C":{"checks":[{"key":"C","preset":"standard","stage":"batch6","outputKeysMatch":true,"exactRepeatOfEarly":false,"earlyValuesRepeated":false},{"key":"C","preset":"token-budget","stage":"batch5","outputKeysMatch":false,"exactRepeatOfEarly":true,"earlyValuesRepeated":true,"openingTaskQuoted":false,"openingRequestReplaced":false,"openingAnswerReplaced":true,"activeRequestReplaced":true,"activeRequestInQuote":true,"quotesMarkedUntrusted":true,"currentFilesQuoted":true,"nextStepContainsFiles":true,"nextStepMentionsRead":true,"toolResults":0}],"main":[{"totalMs":35938,"files":35,"picks":14,"audit":4,"input":4144030,"hitPct":84.197074,"peakCny":1.500178,"output":6357,"miss":654878,"calls":[{"id":"early","purpose":"main","hit":6656,"input":7727,"output":845,"first":1618,"ms":3538,"tools":[],"cost":0.009168},{"id":"batch1","purpose":"main","hit":8448,"input":8768,"output":193,"first":498,"ms":947,"tools":["read","read","read","read","read"],"cost":0.002522},{"id":"batch1","purpose":"main","hit":8960,"input":98570,"output":339,"first":932,"ms":1849,"tools":[],"cost":0.18229},{"id":"batch2","purpose":"main","hit":98816,"input":99105,"output":177,"first":768,"ms":1251,"tools":["read","read","read","read","read"],"cost":0.005947},{"id":"batch2","purpose":"main","hit":99200,"input":188891,"output":250,"first":703,"ms":1307,"tools":[],"cost":0.18535},{"id":"batch3","purpose":"main","hit":189056,"input":189337,"output":196,"first":807,"ms":1332,"tools":["read","read","read","read","read"],"cost":0.009692},{"id":"batch3","purpose":"main","hit":189440,"input":279142,"output":290,"first":803,"ms":1440,"tools":[],"cost":0.189302},{"id":"batch4","purpose":"main","hit":279424,"input":279628,"output":189,"first":1098,"ms":1622,"tools":["read","read","read","read","read"],"cost":0.013097},{"id":"batch4","purpose":"main","hit":279808,"input":369426,"output":250,"first":1528,"ms":2146,"tools":[],"cost":0.192428},{"id":"batch5","purpose":"main","hit":369664,"input":369872,"output":182,"first":910,"ms":1416,"tools":["read","read","read","read","read"],"cost":0.016659},{"id":"batch5","purpose":"main","hit":370048,"input":459663,"output":250,"first":1306,"ms":1919,"tools":[],"cost":0.196032},{"id":"batch6","purpose":"main","hit":459904,"input":460109,"output":185,"first":1386,"ms":1909,"tools":["read","read","read","read","read"],"cost":0.020286},{"id":"batch6","purpose":"compaction","hit":460032,"input":460245,"output":960,"first":1042,"ms":4231,"tools":[],"cost":0.026507},{"id":"batch6","purpose":"main","hit":6656,"input":120044,"output":257,"first":744,"ms":1482,"tools":[],"cost":0.229098},{"id":"batch7","purpose":"main","hit":120192,"input":120497,"output":260,"first":907,"ms":1738,"tools":["read","read","read","read","read"],"cost":0.007498},{"id":"batch7","purpose":"main","hit":120704,"input":210366,"output":230,"first":958,"ms":1616,"tools":[],"cost":0.185992},{"id":"late","purpose":"main","hit":210560,"input":210851,"output":780,"first":967,"ms":2879,"tools":[],"cost":0.015244},{"id":"review","purpose":"main","hit":211584,"input":211789,"output":524,"first":624,"ms":2117,"tools":[],"cost":0.013065}]},{"totalMs":57424,"files":30,"picks":12,"audit":3,"input":3469852,"hitPct":83.705242,"peakCny":1.340282,"output":11662,"miss":565404,"calls":[{"id":"early","purpose":"main","hit":7680,"input":8747,"output":698,"first":780,"ms":2682,"tools":[],"cost":0.008025},{"id":"batch1","purpose":"main","hit":9344,"input":9641,"output":224,"first":822,"ms":1452,"tools":["read","read","read","read","read"],"cost":0.00276},{"id":"batch1","purpose":"main","hit":9856,"input":99509,"output":669,"first":606,"ms":2391,"tools":[],"cost":0.185052},{"id":"batch2","purpose":"main","hit":100096,"input":100374,"output":223,"first":524,"ms":1179,"tools":["read","read","read","read","read"],"cost":0.006344},{"id":"batch2","purpose":"main","hit":100480,"input":190241,"output":276,"first":799,"ms":1575,"tools":[],"cost":0.185749},{"id":"batch3","purpose":"main","hit":190464,"input":190713,"output":183,"first":669,"ms":1210,"tools":["read","read","read","read","read"],"cost":0.009581},{"id":"batch3","purpose":"main","hit":190848,"input":280540,"output":262,"first":1008,"ms":1727,"tools":[],"cost":0.189114},{"id":"batch4","purpose":"main","hit":280704,"input":280998,"output":185,"first":759,"ms":1161,"tools":["read","read","read","read","read"],"cost":0.013296},{"id":"batch4","purpose":"main","hit":281088,"input":370861,"output":292,"first":818,"ms":1576,"tools":[],"cost":0.193126},{"id":"batch5","purpose":"main","hit":371072,"input":371397,"output":702,"first":969,"ms":3804,"tools":["new_context"],"cost":0.021109},{"id":"batch5","purpose":"main","hit":7808,"input":28176,"output":887,"first":720,"ms":3093,"tools":[],"cost":0.048144},{"id":"batch6","purpose":"main","hit":29056,"input":29259,"output":189,"first":568,"ms":1042,"tools":["read","read","read","read","read"],"cost":0.00308},{"id":"batch6","purpose":"main","hit":29440,"input":119092,"output":264,"first":1251,"ms":2023,"tools":[],"cost":0.182594},{"id":"batch7","purpose":"main","hit":119296,"input":119552,"output":170,"first":788,"ms":1084,"tools":["read","read","read","read","read"],"cost":0.006644},{"id":"batch7","purpose":"main","hit":119680,"input":209366,"output":245,"first":670,"ms":1235,"tools":[],"cost":0.186119},{"id":"late","purpose":"main","hit":209536,"input":209866,"output":540,"first":467,"ms":1670,"tools":[],"cost":0.013361},{"id":"review","purpose":"main","hit":210304,"input":210564,"output":761,"first":660,"ms":3334,"tools":["search_history","search_history"],"cost":0.01502},{"id":"review","purpose":"main","hit":211200,"input":212345,"output":241,"first":481,"ms":1400,"tools":["search_history","read_history"],"cost":0.012666},{"id":"review","purpose":"main","hit":212480,"input":213361,"output":723,"first":435,"ms":3102,"tools":["search_history","search_history","read_notes"],"cost":0.016045},{"id":"review","purpose":"main","hit":214016,"input":215250,"output":3928,"first":674,"ms":19347,"tools":[],"cost":0.042453}]}],"matched":[{"totalMs":35938,"files":35,"picks":14,"audit":4,"input":4144030,"hitPct":84.197074,"peakCny":1.500178,"output":6357,"miss":654878,"calls":[{"id":"early","purpose":"main","hit":6656,"input":7727,"output":845,"first":1618,"ms":3538,"tools":[],"cost":0.009168},{"id":"batch1","purpose":"main","hit":8448,"input":8768,"output":193,"first":498,"ms":947,"tools":["read","read","read","read","read"],"cost":0.002522},{"id":"batch1","purpose":"main","hit":8960,"input":98570,"output":339,"first":932,"ms":1849,"tools":[],"cost":0.18229},{"id":"batch2","purpose":"main","hit":98816,"input":99105,"output":177,"first":768,"ms":1251,"tools":["read","read","read","read","read"],"cost":0.005947},{"id":"batch2","purpose":"main","hit":99200,"input":188891,"output":250,"first":703,"ms":1307,"tools":[],"cost":0.18535},{"id":"batch3","purpose":"main","hit":189056,"input":189337,"output":196,"first":807,"ms":1332,"tools":["read","read","read","read","read"],"cost":0.009692},{"id":"batch3","purpose":"main","hit":189440,"input":279142,"output":290,"first":803,"ms":1440,"tools":[],"cost":0.189302},{"id":"batch4","purpose":"main","hit":279424,"input":279628,"output":189,"first":1098,"ms":1622,"tools":["read","read","read","read","read"],"cost":0.013097},{"id":"batch4","purpose":"main","hit":279808,"input":369426,"output":250,"first":1528,"ms":2146,"tools":[],"cost":0.192428},{"id":"batch5","purpose":"main","hit":369664,"input":369872,"output":182,"first":910,"ms":1416,"tools":["read","read","read","read","read"],"cost":0.016659},{"id":"batch5","purpose":"main","hit":370048,"input":459663,"output":250,"first":1306,"ms":1919,"tools":[],"cost":0.196032},{"id":"batch6","purpose":"main","hit":459904,"input":460109,"output":185,"first":1386,"ms":1909,"tools":["read","read","read","read","read"],"cost":0.020286},{"id":"batch6","purpose":"compaction","hit":460032,"input":460245,"output":960,"first":1042,"ms":4231,"tools":[],"cost":0.026507},{"id":"batch6","purpose":"main","hit":6656,"input":120044,"output":257,"first":744,"ms":1482,"tools":[],"cost":0.229098},{"id":"batch7","purpose":"main","hit":120192,"input":120497,"output":260,"first":907,"ms":1738,"tools":["read","read","read","read","read"],"cost":0.007498},{"id":"batch7","purpose":"main","hit":120704,"input":210366,"output":230,"first":958,"ms":1616,"tools":[],"cost":0.185992},{"id":"late","purpose":"main","hit":210560,"input":210851,"output":780,"first":967,"ms":2879,"tools":[],"cost":0.015244},{"id":"review","purpose":"main","hit":211584,"input":211789,"output":524,"first":624,"ms":2117,"tools":[],"cost":0.013065}]},{"totalMs":37688,"files":35,"picks":13,"audit":3,"input":3518911,"hitPct":81.468841,"peakCny":1.475863,"output":7125,"miss":652095,"calls":[{"id":"early","purpose":"main","hit":7680,"input":8747,"output":698,"first":780,"ms":2682,"tools":[],"cost":0.008025},{"id":"batch1","purpose":"main","hit":9344,"input":9641,"output":224,"first":822,"ms":1452,"tools":["read","read","read","read","read"],"cost":0.00276},{"id":"batch1","purpose":"main","hit":9856,"input":99509,"output":669,"first":606,"ms":2391,"tools":[],"cost":0.185052},{"id":"batch2","purpose":"main","hit":100096,"input":100374,"output":223,"first":524,"ms":1179,"tools":["read","read","read","read","read"],"cost":0.006344},{"id":"batch2","purpose":"main","hit":100480,"input":190241,"output":276,"first":799,"ms":1575,"tools":[],"cost":0.185749},{"id":"batch3","purpose":"main","hit":190464,"input":190713,"output":183,"first":669,"ms":1210,"tools":["read","read","read","read","read"],"cost":0.009581},{"id":"batch3","purpose":"main","hit":190848,"input":280540,"output":262,"first":1008,"ms":1727,"tools":[],"cost":0.189114},{"id":"batch4","purpose":"main","hit":280704,"input":280998,"output":185,"first":759,"ms":1161,"tools":["read","read","read","read","read"],"cost":0.013296},{"id":"batch4","purpose":"main","hit":281088,"input":370861,"output":292,"first":818,"ms":1576,"tools":[],"cost":0.193126},{"id":"batch5","purpose":"main","hit":371072,"input":371397,"output":702,"first":969,"ms":3804,"tools":["new_context"],"cost":0.021109},{"id":"batch5","purpose":"main","hit":7808,"input":28176,"output":887,"first":720,"ms":3093,"tools":[],"cost":0.048144},{"id":"repeat-batch5","purpose":"main","hit":29056,"input":29259,"output":202,"first":1764,"ms":2287,"tools":["read","read","read","read","read"],"cost":0.003184},{"id":"repeat-batch5","purpose":"main","hit":29440,"input":119105,"output":228,"first":787,"ms":1369,"tools":[],"cost":0.182332},{"id":"repeat-batch6","purpose":"main","hit":119296,"input":119529,"output":210,"first":605,"ms":1164,"tools":["read","read","read","read","read"],"cost":0.006918},{"id":"repeat-batch6","purpose":"main","hit":119680,"input":209383,"output":228,"first":1284,"ms":1831,"tools":[],"cost":0.186017},{"id":"repeat-batch7","purpose":"main","hit":209536,"input":209807,"output":177,"first":687,"ms":1430,"tools":["read","read","read","read","read"],"cost":0.010339},{"id":"repeat-batch7","purpose":"main","hit":209920,"input":299628,"output":215,"first":1148,"ms":1695,"tools":[],"cost":0.189533},{"id":"repeat-late","purpose":"main","hit":299776,"input":300098,"output":649,"first":670,"ms":2106,"tools":[],"cost":0.017827},{"id":"repeat-review","purpose":"main","hit":300672,"input":300905,"output":615,"first":693,"ms":2295,"tools":[],"cost":0.017413}]}]}}
+    </script>
+    <script>
+      const get = (id) => document.getElementById(id)
+      const data = JSON.parse(get('data').textContent)
+      get('day').textContent = data.day
+      const presets = ['Standard', 'Token Budget']
+      const labels = ['开场', '1', '2', '3', '4', '5', '6', '7', '末题', '复核']
+      const idx = (r) =>
+        r.id.endsWith('early')
+          ? 0
+          : r.id.endsWith('late')
+            ? 8
+            : r.id.endsWith('review')
+              ? 9
+              : Number(r.id.at(-1))
+      const fmt = (n) => n.toLocaleString('en-US'),
+        rate = (n) => n.toFixed(2) + '%',
+        sec = (n) => (n / 1000).toFixed(1) + ' s'
+      const mark = (r) => r.purpose === 'compaction' || r.tools.includes('new_context')
+      function title(r) {
+        if (r.purpose === 'compaction') return '原生摘要'
+        if (r.tools.includes('new_context')) return '换窗交接'
+        if (r.tools.includes('read')) return '发起文件读取'
+        if (r.tools.length) return '查找历史与笔记'
+        return '模型作答'
+      }
+      let key = 'A',
+        mode = 'main'
+      function select(b, i, n, r) {
+        document
+          .querySelectorAll('.step button')
+          .forEach((el) => el.setAttribute('aria-pressed', el === b))
+        get('focus').innerHTML = [
+          [presets[i] + ' · 请求 ' + (n + 1), title(r)],
+          ['输入', fmt(r.input)],
+          ['未命中', fmt(r.input - r.hit)],
+          ['命中率', rate((100 * r.hit) / r.input)],
+          ['输出', fmt(r.output)],
+          ['请求耗时', sec(r.ms)],
+        ]
+          .map(([k, v]) => '<div><small>' + k + '</small><strong>' + v + '</strong></div>')
+          .join('')
+      }
+      function show() {
+        const rows = data[key][mode]
+        document
+          .querySelectorAll('nav button')
+          .forEach((el) => el.setAttribute('aria-pressed', [key, mode].includes(el.dataset.id)))
+        const repeated = data[key].checks.find(
+          (c) => c.preset === 'token-budget' && c.exactRepeatOfEarly,
+        )
+        const native = rows[0].calls.find((r) => r.purpose === 'compaction')
+        const retry = rows.flatMap((o) => o.calls).find((r) => r.id.startsWith('repeat-'))
+        const coverage =
+          'Standard 读到 ' + rows[0].files + ' 份文件，插件读到 ' + rows[1].files + ' 份。'
+        get('note').textContent =
+          mode === 'main'
+            ? (repeated ? '第 ' + repeated.stage.slice(5) + ' 批换窗后，插件重复回答开场题。' : '') +
+              (native ? 'Standard 在第 ' + idx(native) + ' 批生成摘要。' : '') +
+              coverage
+            : (retry ? '从漏批后重发一次第 ' + idx(retry) + ' 批原题。' : '') + coverage
+        get('totals').innerHTML = rows
+          .map(
+            (o, i) =>
+              '<tr>' +
+              [
+                presets[i],
+                o.files + '/35',
+                fmt(o.input),
+                fmt(o.miss),
+                rate(o.hitPct),
+                fmt(o.output),
+                sec(o.totalMs),
+                '¥' + o.peakCny.toFixed(3),
+                o.picks + '/14',
+                o.audit + '/4',
+              ]
+                .map((x) => '<td>' + x + '</td>')
+                .join('') +
+              '</tr>',
+          )
+          .join('')
+        const cols = labels
+          .map(
+            (_, j) =>
+              Math.max(1.7, ...rows.map((o) => o.calls.filter((r) => idx(r) === j).length)) + 'fr',
+          )
+          .join(' ')
+        get('plots').replaceChildren()
+        let initial
+        rows.forEach((o, i) => {
+          const line = document.createElement('div')
+          line.className = 'plot'
+          line.innerHTML =
+            '<div class="row"><strong>' +
+            presets[i] +
+            '</strong><small>' +
+            o.calls.length +
+            ' 次请求 · 峰值 ' +
+            fmt(Math.max(...o.calls.map((r) => r.input))) +
+            '</small></div>'
+          const grid = document.createElement('div')
+          grid.className = 'chart'
+          grid.style.gridTemplateColumns = cols
+          grid.innerHTML = [0, 128, 256, 384, 512]
+            .map(
+              (t) =>
+                '<span class="tick" style="bottom:' + (t / 512) * 100 + '%"><b>' + t + 'K</b></span>',
+            )
+            .join('')
+          labels.forEach((name, j) => {
+            const step = document.createElement('div')
+            step.className = 'step'
+            step.innerHTML = '<span class="name">' + name + '</span>'
+            o.calls.forEach((r, n) => {
+              if (idx(r) !== j) return
+              const button = document.createElement('button')
+              button.setAttribute(
+                'aria-label',
+                presets[i] +
+                  ' 请求 ' +
+                  (n + 1) +
+                  ' ' +
+                  title(r) +
+                  ' 输入 ' +
+                  r.input +
+                  '，命中 ' +
+                  r.hit,
+              )
+              button.innerHTML =
+                (mark(r) ? '<span class="symbol">◆</span>' : '') +
+                '<span class="miss" style="height:' +
+                ((r.input - r.hit) / 524288) * 100 +
+                '%"></span><span class="hit" style="height:' +
+                (r.hit / 524288) * 100 +
+                '%"></span>'
+              const activate = () => select(button, i, n, r)
+              button.onclick = activate
+              button.onfocus = activate
+              step.append(button)
+              if (!initial || (i === 1 && mark(r))) initial = activate
+            })
+            grid.append(step)
+          })
+          line.append(grid)
+          get('plots').append(line)
+        })
+        initial?.()
+      }
+      get('cases').onclick = (e) => {
+        if (e.target.dataset.id) {
+          key = e.target.dataset.id
+          show()
+        }
+      }
+      get('modes').onclick = (e) => {
+        if (e.target.dataset.id) {
+          mode = e.target.dataset.id
+          show()
+        }
+      }
+      show()
+    </script>
+  </body>
+</html>

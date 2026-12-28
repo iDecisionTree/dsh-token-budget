@@ -8,9 +8,10 @@ const repo = fileURLToPath(new URL('../', import.meta.url))
 const modules = join(repo, 'node_modules', '@deepseek-ai')
 const liveHome = process.env.DSH_HOME || join(homedir(), '.dsh')
 
-export async function bootFixture({ live = false, settings } = {}) {
+export async function bootFixture({ live = false, settings, contextWindow = 1048576, fixture } = {}) {
   mkdirSync(join(repo, '.scratch'), { recursive: true })
-  const work = mkdtempSync(join(repo, '.scratch', 'test-'))
+  if (fixture !== undefined) assert.match(fixture, /^test-[a-zA-Z0-9]{6}$/)
+  const work = fixture ? join(repo, '.scratch', fixture) : mkdtempSync(join(repo, '.scratch', 'test-'))
   process.env.DSH_HOME = join(work, 'home')
   process.env.DSH_AGENTS_HOME = join(work, 'agents')
   process.env.DSH_TELEMETRY_DISABLED = '1'
@@ -20,7 +21,7 @@ export async function bootFixture({ live = false, settings } = {}) {
   process.chdir(work)
   const { boot, loadOverlayPatches } = await import('@deepseek-ai/dsh-app-boot')
   const file = join(work, 'cordis.yml')
-  writeFileSync(file, '[]\n')
+  if (!fixture) writeFileSync(file, '[]\n')
   const patches = [
     'dsh-base/cordis.patch.yml',
     'dsh-sdk-app/cordis.patch.yml',
@@ -57,7 +58,7 @@ export async function bootFixture({ live = false, settings } = {}) {
           {
             id: 'deepseek-flash',
             name: 'DeepSeek-V4.1-Flash',
-            contextWindow: 1048576,
+            contextWindow,
             systemPromptUpdate: 'in-history',
             toolUpdate: 'addition-only',
           },
