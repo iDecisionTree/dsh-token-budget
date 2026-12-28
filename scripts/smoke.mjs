@@ -110,6 +110,10 @@ try {
   const local = await command('/new-context')
   assert.equal(local.result.kind, 'success', JSON.stringify(local))
   assert.equal(history.win, 3)
+  const idleLog = await resumed.session.readEvents()
+  const idleSummary = idleLog.findLast((e) => e.type === 'compaction/summary').data.summary
+  assert.equal(idleSummary.length, 1)
+  assert.ok(idleSummary[0].text.includes('Create enough ordinary history for idle maintenance'))
   queue.push(reply('second '.repeat(420)))
   await send(resumed, 'Check native compression')
   const native = await command('/compact')
@@ -257,8 +261,39 @@ try {
   assert.ok(checkpoints.every((e) => e.data.summary[0].text.includes('Boundary witness 1787')))
   assert.ok(checkpoints.every((e) => e.data.summary[0].text.length < 12000))
   assert.equal(h.find(anchor).kind, 'user')
+  for (const e of checkpoints) {
+    assert.equal(e.data.summary.length, 2)
+    assert.equal(
+      e.data.summary[1].text,
+      'Do a dozen short context handoffs with a fixed user instruction',
+    )
+    assert.ok(!e.data.summary[0].text.includes(e.data.summary[1].text))
+    assert.ok(e.data.summary[0].text.includes('warning boundaries'))
+  }
   assert.equal(queue.length, 0)
   console.log('12 consecutive dsh handoffs retained one note and the original request.')
+  queue.push(
+    tool('new_context', {
+      handoff: { progress: 'prior work', next_step: 'follow the corrected user request' },
+    }),
+    reply('OK'),
+  )
+  const corrected = await send(bulk, 'Check only revised marker ICE-92')
+  const lastWindow = corrected.findLast((e) => e.type === 'compaction/summary').data.summary
+  assert.equal(lastWindow.at(-1).text, 'Check only revised marker ICE-92')
+  assert.ok(lastWindow[0].text.includes('Do a dozen short context handoffs'))
+  assert.ok(!lastWindow[0].text.includes('ICE-92'))
+  assert.ok(!calls.at(-1).messages.some((m) => m.source.kind === 'user'))
+  assert.equal(
+    corrected.filter(
+      (e) =>
+        e.type === 'user/message' &&
+        e.data.source.kind === 'user' &&
+        e.data.content[0].text.includes('ICE-92'),
+    ).length,
+    1,
+  )
+  console.log('Opening question archived, latest instruction delivered exactly once.')
 } finally {
   await handle?.dispose()
   await ctx.fiber.dispose()

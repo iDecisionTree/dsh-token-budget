@@ -172,6 +172,7 @@ export function apply(ctx: Context) {
           signal,
           transfer,
           pendingTokens: pending,
+          continuing: !messages.some((m) => m.source.kind === 'user'),
         })
         c.clear()
         if (!out && (action === 'limit' || (action === 'missed' && b.working_remaining === 0)))

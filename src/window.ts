@@ -22,6 +22,7 @@ type Selection = {
   limit: number
   win: number
   users: Item[]
+  activeId?: string
   notes: ReturnType<History['notes']>
   transfer?: Transfer
   recent: Item[]
@@ -61,6 +62,7 @@ export function frame(input: Selection): Frame {
   let used = fixed + cost(make(limit))
   if (used > limit) throw hardError()
   const included = new Set(users.map((u) => u.id))
+  if (input.activeId) included.add(input.activeId)
   const add = (item: Item, mandatory = false, preferPreview = false) => {
     if (included.has(item.id)) return
     const makeLine = (preview: boolean, body: string) =>
@@ -143,6 +145,8 @@ export type Request = {
   transfer?: Transfer
   pendingTokens?: number
   capacity?: number
+  /** Only when continuing the same turn with no newer user input waiting. */
+  continuing?: boolean
 }
 export async function rebuild(req: Request) {
   const { agent, history, meter, settings, signal, command, transfer } = req
@@ -156,12 +160,12 @@ export async function rebuild(req: Request) {
   const limit = budget(settings, 0, 0, req.capacity ?? s.requestContext()?.contextWindow).initial_limit
   const nodes = measured.nodes
   const seqs = nodes.map((n) => n.seq)
-  // Preserve the real prefix up to the first nonessential message, with no padding.
+  // Keep the stable system prefix. A standalone opening question without its answer
+  // competes with the active user request after the conversation is replaced.
   let start = 0
   while (start < seqs.length) {
     const e = log[seqs[start]]
-    if (e.type === 'system/message' || (e.type === 'user/message' && e.data.source.kind === 'user'))
-      start++
+    if (e.type === 'system/message') start++
     else break
   }
   if (start >= seqs.length) {
@@ -169,10 +173,25 @@ export async function rebuild(req: Request) {
       throw Error('必要内容已超过初始上限，请调整设置。原会话保持不变。')
     return null
   }
-  const prefix = new Set<number>(seqs.slice(0, start))
   const replaced = seqs.slice(start)
   ensurePaired(log, replaced)
-  const users = history.users().filter((u) => !prefix.has(u.seq))
+  const requests = history.users()
+  const latest = requests.at(-1)
+  const turnStart =
+    req.continuing && !command && history.turn !== null
+      ? log.findLastIndex((e) => e.type === 'turn/start')
+      : -1
+  const active = latest && turnStart >= 0 && latest.seq > turnStart ? latest : undefined
+  const users = requests.filter((u) => u !== active)
+  // Keep only authentic blocks from the original user event. Never promote the
+  // model's handoff, historical tool text, or a note into an active instruction.
+  const tail: ContentBlock[] = []
+  if (active) {
+    const event = log[active.seq]
+    if (event.type !== 'user/message' || event.data.source.kind !== 'user')
+      throw Error('当前请求与历史记录不一致，已保留原会话。')
+    tail.push(...event.data.content)
+  }
   // Keep real user attachment handles. Never turn an image/file into a fictional text recovery.
   const attachments: ContentBlock[] = []
   for (const u of users) {
@@ -231,7 +250,14 @@ export async function rebuild(req: Request) {
     const quoted = blocks.map((b) => (b.type === 'text' ? b.text : '')).join('')
     return sum + Math.max(0, Math.ceil(Buffer.byteLength(quoted) / 3) - n.tokens)
   }, 0)
-  const attachmentCost = attachments.reduce(
+  const tailText = tail.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n')
+  const tailCost = tailText
+    ? Math.max(meter.estimateMessage(message(tailText)), Math.ceil(Buffer.byteLength(tailText) / 3) + 8)
+    : 0
+  const attachmentCost = [
+    ...attachments,
+    ...tail.filter((b) => b.type === 'file' || b.type === 'image'),
+  ].reduce(
     (n, b) =>
       n + (b.type === 'image' ? 1024 : 0) + Math.ceil(Buffer.byteLength(JSON.stringify(b)) / 3) + 8,
     0,
@@ -243,12 +269,14 @@ export async function rebuild(req: Request) {
     systemUpdates +
     prefixExtra +
     attachmentCost +
+    tailCost +
     (req.pendingTokens ?? 0)
   const out = frame({
     fixed,
     limit,
     win: history.win + 1,
     users,
+    activeId: active?.id,
     transfer,
     notes: history.notes(),
     recent,
@@ -256,7 +284,7 @@ export async function rebuild(req: Request) {
     cost: (t) => Math.max(meter.estimateMessage(message(t)), Math.ceil(Buffer.byteLength(t) / 3)),
   })
   const checkpoint = createUserMessage({
-    content: [{ type: 'text' as const, text: out.text }, ...attachments],
+    content: [{ type: 'text' as const, text: out.text }, ...attachments, ...tail],
     source,
   })
   if (

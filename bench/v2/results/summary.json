@@ -1,0 +1,659 @@
+{
+  "factorial": {
+    "base": {
+      "calls": 12,
+      "input": 194644,
+      "hit": 192508,
+      "miss": 2136,
+      "write": 0,
+      "output": 13831,
+      "ms": 50453,
+      "total": 208475,
+      "hitPct": 98.902612,
+      "peak": 28176,
+      "medianFirstMs": 436,
+      "p95FirstMs": 1505,
+      "peakCny": 0.12262,
+      "correct": 0,
+      "old": 11,
+      "byKey": [
+        0,
+        0,
+        0
+      ]
+    },
+    "fold": {
+      "calls": 12,
+      "input": 194944,
+      "hit": 168576,
+      "miss": 26368,
+      "write": 0,
+      "output": 2809,
+      "ms": 14925,
+      "total": 197753,
+      "hitPct": 86.474064,
+      "peak": 28201,
+      "medianFirstMs": 513,
+      "p95FirstMs": 1293,
+      "peakCny": 0.081951,
+      "correct": 12,
+      "old": 0,
+      "byKey": [
+        4,
+        4,
+        4
+      ]
+    },
+    "tail": {
+      "calls": 12,
+      "input": 194476,
+      "hit": 170100,
+      "miss": 24376,
+      "write": 0,
+      "output": 8202,
+      "ms": 40109,
+      "total": 202678,
+      "hitPct": 87.465806,
+      "peak": 28162,
+      "medianFirstMs": 513,
+      "p95FirstMs": 1195,
+      "peakCny": 0.121172,
+      "correct": 11,
+      "old": 1,
+      "byKey": [
+        3,
+        4,
+        4
+      ]
+    },
+    "both": {
+      "calls": 12,
+      "input": 194776,
+      "hit": 169728,
+      "miss": 25048,
+      "write": 0,
+      "output": 2322,
+      "ms": 12827,
+      "total": 197098,
+      "hitPct": 87.140099,
+      "peak": 28187,
+      "medianFirstMs": 540,
+      "p95FirstMs": 1056,
+      "peakCny": 0.075461,
+      "correct": 12,
+      "old": 0,
+      "byKey": [
+        4,
+        4,
+        4
+      ]
+    }
+  },
+  "regression": {
+    "standard": {
+      "calls": 54,
+      "input": 12442559,
+      "hit": 10477184,
+      "miss": 1965375,
+      "write": 0,
+      "output": 20255,
+      "ms": 111232,
+      "total": 12462814,
+      "hitPct": 84.204415,
+      "peak": 461161,
+      "medianFirstMs": 963,
+      "p95FirstMs": 1627,
+      "peakCny": 4.511877,
+      "totalMs": 114767,
+      "reviewMs": 6729,
+      "tools": {
+        "read": 105
+      },
+      "errors": 0,
+      "completeBatches": 21,
+      "files": 105,
+      "v": 105,
+      "calc": 42,
+      "calcGiven": 42,
+      "calcPossible": 42,
+      "picks": 42,
+      "audit": 12,
+      "auditGiven": 12,
+      "auditPossible": 12,
+      "perfectReviews": 3,
+      "early": 18,
+      "late": 18,
+      "probe": 0
+    },
+    "candidate": {
+      "calls": 54,
+      "input": 10593070,
+      "hit": 8619392,
+      "miss": 1973678,
+      "write": 0,
+      "output": 19859,
+      "ms": 107509,
+      "total": 10612929,
+      "hitPct": 81.368215,
+      "peak": 371696,
+      "medianFirstMs": 828,
+      "p95FirstMs": 1323,
+      "peakCny": 4.451004,
+      "totalMs": 111608,
+      "reviewMs": 14513,
+      "tools": {
+        "read": 105,
+        "new_context": 3
+      },
+      "errors": 0,
+      "completeBatches": 21,
+      "files": 105,
+      "v": 105,
+      "calc": 42,
+      "calcGiven": 42,
+      "calcPossible": 42,
+      "picks": 42,
+      "audit": 12,
+      "auditGiven": 12,
+      "auditPossible": 12,
+      "perfectReviews": 3,
+      "early": 18,
+      "late": 18,
+      "probe": 0
+    }
+  },
+  "pairs": {
+    "A-standard": {
+      "calls": 18,
+      "input": 4142713,
+      "hit": 3487744,
+      "miss": 654969,
+      "write": 0,
+      "output": 5948,
+      "ms": 39153,
+      "total": 4148661,
+      "hitPct": 84.189853,
+      "peak": 460295,
+      "medianFirstMs": 1141,
+      "p95FirstMs": 1904,
+      "peakCny": 1.497032,
+      "totalMs": 40360,
+      "reviewMs": 2245,
+      "tools": {
+        "read": 35
+      },
+      "errors": 0,
+      "completeBatches": 7,
+      "files": 35,
+      "v": 35,
+      "calc": 14,
+      "calcGiven": 14,
+      "calcPossible": 14,
+      "picks": 14,
+      "audit": 4,
+      "auditGiven": 4,
+      "auditPossible": 4,
+      "perfectReviews": 1,
+      "early": 6,
+      "late": 6,
+      "probe": 0,
+      "rotation": [
+        {
+          "stage": "batch6",
+          "kind": "native",
+          "currentBlock": false,
+          "currentQuote": false,
+          "openingReplaced": false
+        }
+      ],
+      "firstAfter": {
+        "input": 119935,
+        "hit": 6656,
+        "miss": 113279,
+        "tools": []
+      }
+    },
+    "B-standard": {
+      "calls": 18,
+      "input": 4155564,
+      "hit": 3499904,
+      "miss": 655660,
+      "write": 0,
+      "output": 7517,
+      "ms": 37278,
+      "total": 4163081,
+      "hitPct": 84.222118,
+      "peak": 461161,
+      "medianFirstMs": 912,
+      "p95FirstMs": 1214,
+      "peakCny": 1.511452,
+      "totalMs": 38406,
+      "reviewMs": 2008,
+      "tools": {
+        "read": 35
+      },
+      "errors": 0,
+      "completeBatches": 7,
+      "files": 35,
+      "v": 35,
+      "calc": 14,
+      "calcGiven": 14,
+      "calcPossible": 14,
+      "picks": 14,
+      "audit": 4,
+      "auditGiven": 4,
+      "auditPossible": 4,
+      "perfectReviews": 1,
+      "early": 6,
+      "late": 6,
+      "probe": 0,
+      "rotation": [
+        {
+          "stage": "batch6",
+          "kind": "native",
+          "currentBlock": false,
+          "currentQuote": false,
+          "openingReplaced": false
+        }
+      ],
+      "firstAfter": {
+        "input": 120943,
+        "hit": 6656,
+        "miss": 114287,
+        "tools": []
+      }
+    },
+    "C-standard": {
+      "calls": 18,
+      "input": 4144282,
+      "hit": 3489536,
+      "miss": 654746,
+      "write": 0,
+      "output": 6790,
+      "ms": 34801,
+      "total": 4151072,
+      "hitPct": 84.20122,
+      "peak": 460408,
+      "medianFirstMs": 773,
+      "p95FirstMs": 2924,
+      "peakCny": 1.503393,
+      "totalMs": 36001,
+      "reviewMs": 2476,
+      "tools": {
+        "read": 35
+      },
+      "errors": 0,
+      "completeBatches": 7,
+      "files": 35,
+      "v": 35,
+      "calc": 14,
+      "calcGiven": 14,
+      "calcPossible": 14,
+      "picks": 14,
+      "audit": 4,
+      "auditGiven": 4,
+      "auditPossible": 4,
+      "perfectReviews": 1,
+      "early": 6,
+      "late": 6,
+      "probe": 0,
+      "rotation": [
+        {
+          "stage": "batch6",
+          "kind": "native",
+          "currentBlock": false,
+          "currentQuote": false,
+          "openingReplaced": false
+        }
+      ],
+      "firstAfter": {
+        "input": 119907,
+        "hit": 6656,
+        "miss": 113251,
+        "tools": []
+      }
+    },
+    "A-candidate": {
+      "calls": 18,
+      "input": 3343896,
+      "hit": 2709632,
+      "miss": 634264,
+      "write": 0,
+      "output": 7054,
+      "ms": 35839,
+      "total": 3350950,
+      "hitPct": 81.032185,
+      "peak": 371696,
+      "medianFirstMs": 948,
+      "p95FirstMs": 1287,
+      "peakCny": 1.433345,
+      "totalMs": 37205,
+      "reviewMs": 2654,
+      "tools": {
+        "read": 35,
+        "new_context": 1
+      },
+      "errors": 0,
+      "completeBatches": 7,
+      "files": 35,
+      "v": 35,
+      "calc": 14,
+      "calcGiven": 14,
+      "calcPossible": 14,
+      "picks": 14,
+      "audit": 4,
+      "auditGiven": 4,
+      "auditPossible": 4,
+      "perfectReviews": 1,
+      "early": 6,
+      "late": 6,
+      "probe": 0,
+      "rotation": [
+        {
+          "stage": "batch5",
+          "kind": "handoff",
+          "currentBlock": true,
+          "currentQuote": false,
+          "openingReplaced": true
+        }
+      ],
+      "firstAfter": {
+        "input": 10368,
+        "hit": 7552,
+        "miss": 2816,
+        "tools": [
+          "read",
+          "read",
+          "read",
+          "read",
+          "read"
+        ]
+      }
+    },
+    "B-candidate": {
+      "calls": 18,
+      "input": 3913901,
+      "hit": 3208192,
+      "miss": 705709,
+      "write": 0,
+      "output": 6889,
+      "ms": 35986,
+      "total": 3920790,
+      "hitPct": 81.969166,
+      "peak": 371231,
+      "medianFirstMs": 876,
+      "p95FirstMs": 1467,
+      "peakCny": 1.594858,
+      "totalMs": 37447,
+      "reviewMs": 3534,
+      "tools": {
+        "read": 35,
+        "new_context": 1
+      },
+      "errors": 0,
+      "completeBatches": 7,
+      "files": 35,
+      "v": 35,
+      "calc": 14,
+      "calcGiven": 14,
+      "calcPossible": 14,
+      "picks": 14,
+      "audit": 4,
+      "auditGiven": 4,
+      "auditPossible": 4,
+      "perfectReviews": 1,
+      "early": 6,
+      "late": 6,
+      "probe": 0,
+      "rotation": [
+        {
+          "stage": "batch5",
+          "kind": "handoff",
+          "currentBlock": true,
+          "currentQuote": false,
+          "openingReplaced": true
+        }
+      ],
+      "firstAfter": {
+        "input": 81990,
+        "hit": 7552,
+        "miss": 74438,
+        "tools": [
+          "read",
+          "read",
+          "read",
+          "read",
+          "read"
+        ]
+      }
+    },
+    "C-candidate": {
+      "calls": 18,
+      "input": 3335273,
+      "hit": 2701568,
+      "miss": 633705,
+      "write": 0,
+      "output": 5916,
+      "ms": 35684,
+      "total": 3341189,
+      "hitPct": 80.999906,
+      "peak": 371142,
+      "medianFirstMs": 649,
+      "p95FirstMs": 6644,
+      "peakCny": 1.422801,
+      "totalMs": 36956,
+      "reviewMs": 8325,
+      "tools": {
+        "read": 35,
+        "new_context": 1
+      },
+      "errors": 0,
+      "completeBatches": 7,
+      "files": 35,
+      "v": 35,
+      "calc": 14,
+      "calcGiven": 14,
+      "calcPossible": 14,
+      "picks": 14,
+      "audit": 4,
+      "auditGiven": 4,
+      "auditPossible": 4,
+      "perfectReviews": 1,
+      "early": 6,
+      "late": 6,
+      "probe": 0,
+      "rotation": [
+        {
+          "stage": "batch5",
+          "kind": "handoff",
+          "currentBlock": true,
+          "currentQuote": false,
+          "openingReplaced": true
+        }
+      ],
+      "firstAfter": {
+        "input": 10167,
+        "hit": 7552,
+        "miss": 2615,
+        "tools": [
+          "read",
+          "read",
+          "read",
+          "read",
+          "read"
+        ]
+      }
+    }
+  },
+  "repo": {
+    "standard": {
+      "calls": 28,
+      "input": 6302626,
+      "hit": 5458176,
+      "miss": 844450,
+      "write": 0,
+      "output": 6497,
+      "ms": 49509,
+      "total": 6309123,
+      "hitPct": 86.601617,
+      "peak": 440141,
+      "medianFirstMs": 840,
+      "p95FirstMs": 1445,
+      "peakCny": 1.959203,
+      "totalMs": 51905,
+      "tools": {
+        "submit_review": 13,
+        "deny": 1,
+        "read": 70
+      },
+      "files": 70,
+      "rotations": 1,
+      "windows": [
+        {
+          "stage": "unit8",
+          "request": 19,
+          "before": 440141,
+          "after": 112133
+        }
+      ],
+      "errors": 1,
+      "submitted": 12,
+      "symbol": 12,
+      "yes": 12,
+      "both": 12,
+      "recap": 12,
+      "agreement": 12,
+      "countCorrect": true,
+      "ended": "completed"
+    },
+    "candidate": {
+      "calls": 32,
+      "input": 5074842,
+      "hit": 4243840,
+      "miss": 831002,
+      "write": 0,
+      "output": 8525,
+      "ms": 52535,
+      "total": 5083367,
+      "hitPct": 83.625067,
+      "peak": 355266,
+      "medianFirstMs": 795,
+      "p95FirstMs": 1499,
+      "peakCny": 1.899958,
+      "totalMs": 56123,
+      "tools": {
+        "submit_review": 14,
+        "deny": 1,
+        "read": 76,
+        "write_note": 1,
+        "new_context": 1,
+        "search_history": 1
+      },
+      "files": 70,
+      "rotations": 2,
+      "windows": [
+        {
+          "stage": "unit7",
+          "request": 17,
+          "before": 355266,
+          "after": 9643
+        },
+        {
+          "stage": "unit11",
+          "request": 26,
+          "before": 348193,
+          "after": 13556
+        }
+      ],
+      "errors": 1,
+      "submitted": 12,
+      "symbol": 12,
+      "yes": 12,
+      "both": 12,
+      "recap": 12,
+      "agreement": 12,
+      "countCorrect": true,
+      "ended": "completed"
+    }
+  },
+  "spending": {
+    "factorial": {
+      "calls": 48,
+      "input": 778840,
+      "hit": 700912,
+      "miss": 77928,
+      "write": 0,
+      "output": 27164,
+      "ms": 118314,
+      "total": 806004,
+      "hitPct": 89.994351,
+      "peak": 28201,
+      "medianFirstMs": 521,
+      "p95FirstMs": 1195,
+      "peakCny": 0.401204
+    },
+    "interrupted": {
+      "calls": 8,
+      "input": 427613,
+      "hit": 245632,
+      "miss": 181981,
+      "write": 0,
+      "output": 2848,
+      "ms": 15227,
+      "total": 430461,
+      "hitPct": 57.442594,
+      "peak": 98986,
+      "medianFirstMs": 633,
+      "p95FirstMs": 1619,
+      "peakCny": 0.396571
+    },
+    "regression": {
+      "calls": 108,
+      "input": 23035629,
+      "hit": 19096576,
+      "miss": 3939053,
+      "write": 0,
+      "output": 40114,
+      "ms": 218741,
+      "total": 23075743,
+      "hitPct": 82.900172,
+      "peak": 461161,
+      "medianFirstMs": 886,
+      "p95FirstMs": 1415,
+      "peakCny": 8.962881
+    },
+    "repository": {
+      "calls": 60,
+      "input": 11377468,
+      "hit": 9702016,
+      "miss": 1675452,
+      "write": 0,
+      "output": 15022,
+      "ms": 102044,
+      "total": 11392490,
+      "hitPct": 85.273947,
+      "peak": 440141,
+      "medianFirstMs": 834,
+      "p95FirstMs": 1472,
+      "peakCny": 3.859161
+    },
+    "known": {
+      "calls": 224,
+      "input": 35619550,
+      "hit": 29745136,
+      "miss": 5874414,
+      "write": 0,
+      "output": 85148,
+      "ms": 454326,
+      "total": 35704698,
+      "hitPct": 83.507894,
+      "peak": 461161,
+      "medianFirstMs": 781,
+      "p95FirstMs": 1445,
+      "peakCny": 13.619817
+    },
+    "missing": 4,
+    "reservations": 4.325376,
+    "withReserve": 17.945193
+  }
+}
