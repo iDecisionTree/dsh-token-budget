@@ -60,6 +60,24 @@ export function budget(s: Settings, used: number, base: number, capacity = Infin
   }
 }
 
+/** Fixed at the window boundary. Live usage and later configuration changes belong to budget_status. */
+export function openingBudget(b: ReturnType<typeof budget>) {
+  const units = (n: number) => (n % K === 0 ? n / K + 'K' : n + ' tokens')
+  const at = b.thresholds.handoff
+  return [
+    'At window start, total limit ' +
+      units(b.context.limit) +
+      ', new tokens ' +
+      units(b.window.limit) +
+      ', including one shared ' +
+      units(b.handoff_buffer) +
+      ' handoff reserve.',
+    'Handoff at ' + units(at.context) + ' total or ' + units(at.window) + ' new, whichever comes first.',
+    'The ' + units(b.initial_limit) + ' cap applies only to carried context.',
+    '1K = ' + K + ' tokens. Check budget_status for live limits and remaining work.',
+  ].join(' ')
+}
+
 export type Priority = 'high' | 'medium' | 'low'
 // Priority orders admission. Full text is an independent, best-effort request.
 export type Keep = { id: string; priority: Priority; mode?: 'auto' | 'full' }
@@ -69,6 +87,11 @@ export interface Handoff {
   progress: string
   next_step: string
   warnings?: string[]
+  phase?: string
+  task_ids?: string[]
+  verified?: string[]
+  pending_checks?: string[]
+  practices?: string[]
 }
 export type Transfer = { handoff: Handoff; keep?: Keep[] }
 export type Reason = 'manual' | 'model' | 'limit' | 'missed'
@@ -90,7 +113,21 @@ export function normalizeTransfer(value: Transfer): Transfer & { keep: Keep[] } 
       'Provide progress and next_step as non-empty strings and warnings as a list of strings.',
     )
   const { progress, next_step, warnings } = handoff
-  const summary = { progress, next_step, ...(warnings === undefined ? {} : { warnings }) }
+  const summary: Handoff = { progress, next_step, ...(warnings === undefined ? {} : { warnings }) }
+  // Optional claims from this handoff only. Task IDs are opaque labels, never
+  // history lookups. Never copy a prior task's choices into a new transfer.
+  if (handoff.phase !== undefined) {
+    if (typeof handoff.phase !== 'string') throw new Error('phase must be a string.')
+    if (handoff.phase.trim()) summary.phase = handoff.phase.trim()
+  }
+  for (const field of ['task_ids', 'verified', 'pending_checks', 'practices'] as const) {
+    const list = handoff[field]
+    if (list === undefined) continue
+    if (!Array.isArray(list) || list.some((s) => typeof s !== 'string'))
+      throw new Error(field + ' must be a list of strings.')
+    const values = [...new Set(list.map((s) => s.trim()).filter(Boolean))]
+    if (values.length) summary[field] = values
+  }
   if (JSON.stringify(summary).length > 14000) throw new Error('Shorten the handoff to 14000 characters.')
   const chosen = new Map<string, Keep>()
   for (const list of [keep, (handoff as Handoff & { keep?: Keep[] }).keep]) {

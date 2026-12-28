@@ -1,6 +1,6 @@
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { JobSettledData } from '@deepseek-ai/dsh-jobs/types'
-import type { Item } from './store.ts'
+import type { History, Item } from './store.ts'
 
 export type Execution = { tool: string; id: string; status: 'ok' | 'error'; process?: string }
 export type Visibility = { selected: string[]; previews: string[]; references?: string[] }
@@ -53,6 +53,33 @@ export function executions(
   }
   return result.reverse()
 }
+
+const memoryTools = new Set([
+  'budget_status',
+  'read_history',
+  'search_history',
+  'write_note',
+  'read_notes',
+])
+
+/** A receipt is a place to check, never an inference that verification passed.
+ * Bound the scan and the prompt, and never replay commands, output or filenames. */
+export async function recentEvidence(session: Session, history: History) {
+  const end = session.seq
+  const from = Math.max(0, history.lastCheckpoint + 1, end - 128)
+  const events = await session.readEvents(from as Session['seq'], end)
+  if (end !== session.seq) return ''
+  const refs = executions(events, -1, (seq) => history.byEvent(seq))
+    .filter((item) => !memoryTools.has(item.tool))
+    .slice(-3)
+    .map(({ id, status, process }) =>
+      [id, status === 'error' ? 'tool error' : 'returned', process].filter(Boolean).join(' '),
+    )
+  return refs.length
+    ? 'Recent results to check: ' + refs.join(', ') + '. A tool return alone cannot confirm a finding.'
+    : ''
+}
+
 export const continuity =
   'This is the same request in progress. Completed steps still count. Use the existing results or handoff if sufficient. Recheck if necessary, if data changed, or if the user asks for a fresh check. A tool result does not imply task completion.'
 /** The last receipts win when space is scarce. This metadata is optional:
