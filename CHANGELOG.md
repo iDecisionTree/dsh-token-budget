@@ -2,6 +2,14 @@
 
 [项目首页](./README.md) · [使用指南](./docs/GUIDE.md) · [架构设计](./docs/ARCHITECTURE.md)
 
+## 0.1.10 · 精简阶段提醒与交接提示
+
+2026-12-28 · [查看提交](https://github.com/iDecisionTree/dsh-token-budget/commit/4325483964cf333f09f45f0fc94e9f849384b2ca)
+
+- 两次阶段提醒保留窗口编号、剩余工作额度、当前动作和相关记录编号。工作原则和工具用法仍可在系统提示与工具说明中查看。
+- 默认在 75% 时提示核对已验证的新结论，在 85% 时提示检查过期笔记和改动后尚未验证的部分。预算算法、触发时机和提醒次数保持不变。
+- 进入缓冲区后显示实际剩余的预留额度，明确要求单独调用 `new_context`。提前手动换窗时显示当前剩余额度。
+
 ## 0.1.9 · 换窗后延续任务进度与工作方法
 
 2026-12-28 · [查看提交](https://github.com/iDecisionTree/dsh-token-budget/commit/82ef3afbd6da79a1bf0cf9c482b657bc869bb4ea)
