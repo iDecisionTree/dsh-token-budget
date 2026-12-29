@@ -24,21 +24,27 @@ const params = {
       kind: {
         ...str,
         enum: ['progress', 'knowledge'],
-        description: 'On create: one active progress note per session, or knowledge (default).',
+        description:
+          'Use one active progress note per session for current state and next action. Use knowledge (default) for lasting constraints and methods.',
       },
-      id: str,
+      id: { ...str, description: 'For update/archive use the base note ID without a version suffix.' },
       title: str,
       content: str,
       priority,
       references: {
         ...array(reference),
         description:
-          'Replace the list, or omit to retain. Only newly added progress refs can bring tool results and images into the next window.',
+          'Cite inspected results by ID, e.g. ["w2:t314"]. Replace the list or omit to retain it. New progress citations can carry images or output into the next window once.',
       },
     },
     ['action'],
   ),
-  read_notes: obj({ id: str, version: integer, include_archived: { type: 'boolean' }, offset: integer }),
+  read_notes: obj({
+    id: { ...str, description: 'Base ID (n12) or exact revision (n12:v2) from the window or history.' },
+    version: { ...integer, minimum: 1 },
+    include_archived: { type: 'boolean' },
+    offset: integer,
+  }),
   search_history: obj({
     query: str,
     window: integer,
@@ -65,9 +71,9 @@ const descriptions: Record<keyof typeof params, string> = {
   budget_status:
     'Read window id, measured token totals, remaining work and handoff allowance. Cached input counts.',
   write_note:
-    'Create with title and content. Update or archive by id. In progress, track phase, actual results, pending checks and next action. Cite inspected evidence by ref. Omit secrets.',
+    'Create with title and content. Update the same progress note by id at milestones. Revise or archive superseded knowledge. Omit secrets and routine logs.',
   read_notes:
-    'List active notes or read by id across windows. Specify version for older revisions, include_archived for the full list.',
+    'Read a full note by id across windows, including archived notes. A bare id reads the latest version unless version is supplied. Without id, list previews.',
   search_history:
     'Search this session by literal text, type and window, newest first. Use before=seq to page, image for pictures and handoff for window records. Current-step searches excluded.',
   read_history:
@@ -80,6 +86,28 @@ const answer = (data: unknown, meta?: ToolMeta) => ({
   text: JSON.stringify(data),
   ...(meta ? { tokenBudget: meta } : {}),
 })
+
+// Window records and historical searches use n12:v2, while note_versions
+// stores the two parts separately. Never fall back to latest on a bad suffix.
+function readNote(h: History, ref: string, version?: number) {
+  const match = /^(n\d+)(?::v([1-9]\d*))?$/.exec(ref)
+  if (!match)
+    throw new Error('Invalid note ID. Use n12 or n12:v2. Call read_notes without id to list notes.')
+  const revision = match[2] === undefined ? version : Number(match[2])
+  if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 1))
+    throw new Error('Note version must be a positive integer.')
+  if (version !== undefined && revision !== version)
+    throw new Error(
+      'Conflicting note versions. Specify the version in id or version, or use matching values.',
+    )
+  const note = h.note(match[1], revision)
+  if (!note)
+    throw new Error(
+      'No matching note or version in this session. Check the ID with read_notes({"include_archived":true}) and verify the version.',
+    )
+  return note
+}
+
 async function execute(
   name: Action,
   h: History,
@@ -94,6 +122,10 @@ async function execute(
       return answer({ window_id: h.win, ...status() })
     case 'write_note': {
       const edit = args as NoteEdit
+      if (edit.id?.includes(':'))
+        throw new Error(
+          'A revision ID is read-only. Check the latest note, then update or archive its base ID.',
+        )
       const old = edit.id ? h.note(edit.id) : undefined
       if (edit.action === 'create' && edit.kind === 'progress') {
         const active = h.notebook().progress
@@ -110,7 +142,13 @@ async function execute(
       for (const id of n.references)
         if (!h.find(id)) throw new Error('Unknown session reference ' + short(id, 80))
       return answer(
-        { id: n.id, kind: n.kind, version: n.version, archived: n.archived },
+        {
+          id: n.id,
+          kind: n.kind,
+          version: n.version,
+          archived: n.archived,
+          reference_count: n.references.length,
+        },
         { version: 1, note: n },
       )
     }
@@ -121,7 +159,8 @@ async function execute(
         include_archived,
         offset = 0,
       } = args as { id?: string; version?: number; include_archived?: boolean; offset?: number }
-      if (id) return answer(h.note(id, version) ?? { error: 'No matching note in this session' })
+      if (id !== undefined) return answer(readNote(h, id, version))
+      if (version !== undefined) throw new Error('A note id is required when specifying a version.')
       const list = h.notes(include_archived),
         at = Math.max(0, offset)
       return answer({

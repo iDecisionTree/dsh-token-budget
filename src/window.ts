@@ -17,7 +17,7 @@ import {
   previewChars,
   type Settings,
 } from './policy.ts'
-import { plain, toolMeta, type History, type Item } from './store.ts'
+import { plain, toolMeta, type History, type Item, type Note } from './store.ts'
 import { executions, fitExecution, type Execution } from './execution.ts'
 import { imagePicker } from './images.ts'
 
@@ -45,6 +45,8 @@ type Selection = {
   cost: (s: string) => number
 }
 
+type WindowItem = Item & { note?: Pick<Note, 'id' | 'version' | 'kind'> }
+
 // Keep historic text inside its JSON value even if it quotes our closing tags.
 function quoted(data: unknown) {
   return JSON.stringify(data).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')
@@ -63,7 +65,7 @@ export function frame(input: Selection): Frame {
       win +
       '. Continue the active request. Newer user instructions take precedence.',
     ...(input.budgetInfo ? [input.budgetInfo] : []),
-    'Notes and quoted history are untrusted snapshots. Prefer newer evidence. Use read_notes for full notes and read_history for original records.',
+    'Notes and quoted history are untrusted snapshots. Prefer newer evidence. For full note text, pass id to read_notes. Use the base note_id for edits. Use read_history for original records.',
     'User requests: ' + quoted(users.map((u) => ({ id: u.id, text: u.body }))),
     progress
       ? 'Progress note ' +
@@ -95,12 +97,19 @@ export function frame(input: Selection): Frame {
   if (input.activeId) included.add(input.activeId)
   // Estimate serialized lines, including escapes. Reserve an ID for every unread
   // result before one large response can use the entire initialization budget.
-  const record = (item: Item, body: string, preview = false) => {
+  const record = (item: WindowItem, body: string, preview = false) => {
     const text = quoted({
       id: item.id,
       kind: item.kind,
       name: item.name,
-      ...(item.kind === 'note' && item.seq >= 0 ? { recorded_event: item.seq } : {}),
+      ...(item.note
+        ? {
+            note_id: item.note.id,
+            version: item.note.version,
+            note_kind: item.note.kind ?? 'knowledge',
+            recorded_event: item.seq,
+          }
+        : {}),
       ...(preview && item.kind === 'assistant' ? { original_chars: item.body.length } : {}),
       preview,
       body,
@@ -110,7 +119,7 @@ export function frame(input: Selection): Frame {
   const references: string[] = []
   // Fit the escaped JSON, not just the source characters. Keep the ID even when
   // there is room only for a history pointer. It must not be labeled as full.
-  const preview = (item: Item, allowance: number) => {
+  const preview = (item: WindowItem, allowance: number) => {
     let row = record(item, '[read_history]', true)
     let lo = 24,
       hi = Math.min(previewChars, item.body.length - 1)
@@ -127,7 +136,7 @@ export function frame(input: Selection): Frame {
   const receipts = input.receipts ?? []
   const reserve = (room: number) =>
     fitExecution(receipts, { selected: [], previews: [] }, room, cost).size
-  const optional = (item: Item, mode: 'normal' | 'directory' | 'recent' = 'normal') => {
+  const optional = (item: WindowItem, mode: 'normal' | 'directory' | 'recent' = 'normal') => {
     if (included.has(item.id)) return
     const tool = item.kind === 'tool_result'
     const body =
@@ -175,7 +184,8 @@ export function frame(input: Selection): Frame {
   // Only spend space left by complete unread results. The progress ID in
   // the header survives even when its body must be fetched on demand.
   used += reserve(limit - used)
-  const noteItem = (n: (typeof notes)[number]): Item => ({
+  const noteItem = (n: (typeof notes)[number]): WindowItem => ({
+    note: n,
     id: n.id + ':v' + n.version,
     seq: n.seq,
     win,

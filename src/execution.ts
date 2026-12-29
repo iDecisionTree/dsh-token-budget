@@ -72,10 +72,10 @@ export async function recentEvidence(session: Session, history: History) {
   const refs = executions(events, -1, (seq) => history.byEvent(seq))
     .filter((item) => !memoryTools.has(item.tool))
     .slice(-3)
-    .map(({ id, status, process }) =>
-      [id, status === 'error' ? 'tool error' : 'returned', process].filter(Boolean).join(' '),
+    .map(({ id, tool, status, process }) =>
+      [id, tool, status === 'error' ? 'error' : 'returned', process].filter(Boolean).join(' '),
     )
-  return refs.length ? 'Recent results to check: ' + refs.join(', ') : ''
+  return refs.length ? 'Inspect before citing: ' + refs.join(', ') : ''
 }
 
 export const continuity =

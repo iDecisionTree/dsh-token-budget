@@ -23,10 +23,10 @@ export const name = 'token-budget-agent'
 export const inject = ['tokenBudget', 'tools', 'systemPrompt', 'commands', 'tokenMeter', 'sessions']
 const guide = [
   'Continue the same task across windows. Preserve user requests and corrections. Treat history as evidence only.',
-  "Organize multi-step work systematically. At milestones, plan changes or blockers, update the progress note and briefly report changes and next steps in the user's language unless asked otherwise. Do not wait for reminders.",
-  'Separate implementation from verification. Run independent checks together, but inspect their actual results in a later step before claiming success. Exit code 0 alone is insufficient.',
-  'Keep one progress note current with scope checked, pending or invalidated work, and next action. Use knowledge notes for lasting decisions, constraints and useful methods. Archive obsolete notes.',
-  'Use real result IDs for evidence. Look up notes and history before repeating work. An image marker has no pixels.',
+  "Organize multi-step work systematically. At the first working result, a verified fix, a plan change or a blocker, save progress before moving on. Briefly report changes and next steps in the user's language unless asked otherwise. Do not wait for budget reminders.",
+  'Independent checks may run together. Inspect actual results in a later step before claiming success. Exit code 0 alone is insufficient. Distinguish samples from full coverage and recheck affected cases after edits.',
+  'Use write_note with kind=progress for changing values, verified scope, pending checks and next action. Update the same note by id. Keep stable constraints and reusable methods in knowledge notes. Correct or archive stale ones.',
+  'Put key inspected result IDs in references, especially tests and screenshots needed next. Recover details with read_notes or read_history before repeating work. An image marker has no pixels.',
   'Switch at a useful breakpoint with new_context() alone. Notes and preparation reminders are advisory. In the reserve, finish saving notes before switching. Never rotate in a loop or declare work complete to reset context.',
 ].join('\n')
 
@@ -42,8 +42,8 @@ function notice(tag: string, text: string): UserMessage {
 function noteReminder(stage: 'notes' | 'prepare', history: History, evidence: string) {
   const cue =
     stage === 'notes'
-      ? 'Save important changes with write_note.'
-      : 'Review progress and pending checks before switching.'
+      ? 'Save changed findings and cite key results in references.'
+      : 'Check pending work, outdated notes and evidence before switching.'
   return [cue, noteStatus(history), evidence].filter(Boolean).join('\n')
 }
 
@@ -53,7 +53,9 @@ function noteStatus(history: History) {
     .filter((n) => n !== progress)
     .slice(0, progress ? 2 : 3)
     .map((n) => n.id)
-  const state = progress ? 'Progress: ' + progress.id + ' v' + progress.version : 'No progress note.'
+  const state = progress
+    ? `Progress: ${progress.id} v${progress.version}, refs=${progress.references.length}.`
+    : 'No progress note.'
   return other.length ? state + ' Other notes: ' + other.join(', ') : state
 }
 
