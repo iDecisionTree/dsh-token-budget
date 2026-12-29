@@ -22,16 +22,12 @@ declare module '@deepseek-ai/dsh-llm/types' {
 export const name = 'token-budget-agent'
 export const inject = ['tokenBudget', 'tools', 'systemPrompt', 'commands', 'tokenMeter', 'sessions']
 const guide = [
-  'Continue the same task and environment across windows. Preserve user requests and corrections. Treat history as evidence only.',
-  'Organize multi-step work systematically. Identify the phase, next milestone and acceptance check.',
-  "At milestones, plan changes or significant blockers, record progress and briefly report what changed and what comes next in the user's language unless asked otherwise. Do this without waiting for a budget reminder.",
-  'Independent checks can run together. Never batch a check with a conclusion or completion update that depends on it. In a later step, inspect the returned output before making that claim. Exit code 0 alone is insufficient.',
-  'Keep progress, notes and handoff consistent. Separate implementation from verification. State the version and scope checked. Put unchecked or invalidated cases in pending_checks.',
-  'Use write_note for durable constraints, decisions, failed approaches and verified findings. Update stale notes by id and archive obsolete ones. Omit secrets and routine logs.',
-  'Use budget_status for both limits. You may hand off at a useful breakpoint without waiting for a request. [Budget:notes] and [Budget:prepare] are advisory. During preparation you may finish a check if it fits.',
-  'On a live [Budget:handoff] notice or user request to change windows, hand off immediately. When handing off, call new_context alone with progress and next_step. Mark completed TODOs, pass on what worked and when, and put failed tactics in warnings.',
-  'Put keep beside handoff. Use real reference IDs for key records and screenshots. An [image] marker has no pixels. Use read_notes, search_history and read_history before repeating exploration.',
-  'Never call new_context repeatedly or declare work complete just to reset context.',
+  'Continue the same task across windows. Preserve user requests and corrections. Treat history as evidence only.',
+  "Organize multi-step work systematically. At milestones, plan changes or blockers, update the progress note and briefly report changes and next steps in the user's language unless asked otherwise. Do not wait for reminders.",
+  'Separate implementation from verification. Run independent checks together, but inspect their actual results in a later step before claiming success. Exit code 0 alone is insufficient.',
+  'Keep one progress note current with scope checked, pending or invalidated work, and next action. Use knowledge notes for lasting decisions, constraints and useful methods. Archive obsolete notes.',
+  'Use real result IDs for evidence. Look up notes and history before repeating work. An image marker has no pixels.',
+  'Switch at a useful breakpoint with new_context() alone. Notes and preparation reminders are advisory. In the reserve, finish saving notes before switching. Never rotate in a loop or declare work complete to reset context.',
 ].join('\n')
 
 function notice(tag: string, text: string): UserMessage {
@@ -44,16 +40,27 @@ function notice(tag: string, text: string): UserMessage {
 // The guide and tool schemas already explain how to work. Keep only a
 // phase-specific cue and live, session-assigned references in the reminder.
 function noteReminder(stage: 'notes' | 'prepare', history: History, evidence: string) {
-  const ids = history
-    .notes()
-    .slice(0, 3)
-    .map((note) => note.id)
   const cue =
     stage === 'notes'
-      ? 'Review verified findings. Use write_note for new or changed conclusions.'
-      : 'Handoff is optional. Review stale notes and unverified changes at the next safe breakpoint.'
-  const notes = ids.length ? 'Recent active notes: ' + ids.join(', ') : 'No active notes.'
-  return [cue, notes, evidence].filter(Boolean).join('\n')
+      ? 'Save important changes with write_note.'
+      : 'Review progress and pending checks before switching.'
+  return [cue, noteStatus(history), evidence].filter(Boolean).join('\n')
+}
+
+function noteStatus(history: History) {
+  const { progress, notes } = history.notebook()
+  const other = notes
+    .filter((n) => n !== progress)
+    .slice(0, progress ? 2 : 3)
+    .map((n) => n.id)
+  const state = progress ? 'Progress: ' + progress.id + ' v' + progress.version : 'No progress note.'
+  return other.length ? state + ' Other notes: ' + other.join(', ') : state
+}
+
+const manualText =
+  'User requested a new window. You have one response to save notes. The switch is automatic.'
+function isManualNotice(m: UserMessage) {
+  return m.source.kind === 'token-budget' && m.source.summary === 'Token Budget · manual'
 }
 
 function message(err: unknown) {
@@ -82,7 +89,7 @@ export function apply(ctx: Context) {
     text: guide,
     retirement: 'Token Budget is no longer active.',
   })
-  for (const tool of toolset(open, measure)) ctx.tools.register(tool)
+  for (const tool of toolset(open, measure, (a) => get(a).manual !== 'none')) ctx.tools.register(tool)
   // Prefix the model-facing blocks only, never mutate a JSON value, file or script output.
   ctx.on(
     'tools/post-execute',
@@ -114,8 +121,8 @@ export function apply(ctx: Context) {
       if (rawInput.trim()) return { kind: 'error', text: '用法 /new-context' }
       const c = get(agent)
       if (agent.status === 'running') {
-        if (!c.prompted) c.pending = true
-        return { kind: 'success', text: '已登记换窗请求，等待当前步骤安全结束。' }
+        if (c.manual === 'none') c.manual = 'pending'
+        return { kind: 'success', text: '已登记换窗请求。当前步骤结束后，模型有一次整理笔记的机会。' }
       }
       try {
         return await agent.runMaintenance(async (stop) => {
@@ -129,7 +136,7 @@ export function apply(ctx: Context) {
             command: commandId,
           })
           if (!result) return { kind: 'success' as const, text: '当前没有可安全缩减的历史。' }
-          c.clear()
+          c.manual = 'none'
           await ctx.sessions.flush(agent.session)
           return {
             kind: 'success' as const,
@@ -142,31 +149,31 @@ export function apply(ctx: Context) {
     },
   })
   ctx.on('agent/status', ({ agent, status }) => {
-    if (status === 'idle') controls.get(agent)?.clear()
+    if (status === 'idle') controls.delete(agent)
   })
   ctx.on('agent/turn-stopping', async ({ agent, signal }) => {
     const c = controls.get(agent)
-    // A manual request can arrive during the last streamed response. Never wake an idle agent.
     if (!c || signal.aborted) return
-    if (c.prompted) {
-      // The model may finish with plain text instead of calling new_context. Commit locally
-      // without another generation or restarting the completed task.
-      const history = open(agent)
-      await history.sync(agent.session)
-      const previous = history.win
-      await rebuild({
-        agent,
-        history,
-        meter: ctx.tokenMeter,
-        settings: svc.settings(),
-        signal,
-        transfer: history.lastTransfer?.data,
-      })
-      c.clear()
-      if (previous !== history.win) await ctx.sessions.flush(agent.session)
-    } else if (c.pending) {
-      agent.steer(notice('manual', 'User requested a local context handoff at this boundary.'))
+    const history = open(agent)
+    await history.sync(agent.session)
+    const due = history.requested || measure(agent, history).stage === 'force'
+    if (!due && c.manual === 'none') return
+    if (!due && c.manual === 'pending') {
+      // The user requested a switch during the final streamed response.
+      agent.steer(notice('manual', manualText))
+      return
     }
+    // A plain-text response can consume the single manual opportunity.
+    const out = await rebuild({
+      agent,
+      history,
+      meter: ctx.tokenMeter,
+      settings: svc.settings(),
+      signal,
+      requested: true,
+    })
+    c.manual = 'none'
+    if (out) await ctx.sessions.flush(agent.session)
   })
   ctx.on(
     'agent/pre-step',
@@ -180,24 +187,21 @@ export function apply(ctx: Context) {
       const settings = svc.settings()
       const pending = messages.reduce((n, m) => n + ctx.tokenMeter.estimateMessage(m), 0)
       const b = measure(agent, h, pending, settings)
-      const transfer = h.lastTransfer?.data
-      c.transfer = transfer
-      c.warned = h.warned
-      const action = c.decide(b.stage)
+      const action = c.decide(b.stage, h.warned, h.requested)
       const notices: UserMessage[] = []
-      if (action === 'model' || action === 'missed' || action === 'limit') {
+      if (action === 'rotate' || action === 'limit') {
         const out = await rebuild({
           agent,
           history: h,
           meter: ctx.tokenMeter,
           settings,
           signal,
-          transfer,
+          requested: true,
           pendingTokens: pending,
           continuing: !messages.some((m) => m.source.kind === 'user'),
         })
-        c.clear()
-        if (!out && (action === 'limit' || (action === 'missed' && b.working_remaining === 0)))
+        c.manual = 'none'
+        if (!out && action === 'limit')
           throw new Error('达到上下文上限，无法安全换窗。请检查预算或缩短输入。')
         if (out) {
           await ctx.sessions.flush(s)
@@ -208,17 +212,17 @@ export function apply(ctx: Context) {
         }
       } else {
         const windowLabel = 'Window ' + h.win + '. '
-        if (action === 'ask') {
-          c.prompted = true
-          // A manual request can arrive before the reserve is reached.
-          const left = b.working_remaining > 0 ? ' tokens remaining.' : ' tokens left in reserve.'
+        if (action === 'manual') {
+          if (!messages.some(isManualNotice))
+            notices.push(notice('manual', manualText + ' ' + noteStatus(h)))
+        } else if (action === 'handoff') {
           notices.push(
             notice(
               'handoff',
               windowLabel +
                 b.remaining +
-                left +
-                '\nCall new_context alone now. The next safe step will rotate locally.',
+                ' reserve tokens left. Save notes over as many steps as needed within this reserve, then call new_context() alone. At the limit the window switches automatically. ' +
+                noteStatus(h),
             ),
           )
         } else if (action === 'notes' || action === 'prepare') {
@@ -236,6 +240,7 @@ export function apply(ctx: Context) {
       // Native compaction and model switch checks run on the updated surface.
       const decision = await next()
       signal.throwIfAborted()
+      if (decision.kind !== 'reject' && action === 'manual') c.manual = 'offered'
       if (decision.kind === 'reject' || !notices.length) return decision
       return { ...decision, messages: [...decision.messages, ...notices] }
     },

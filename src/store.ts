@@ -4,9 +4,11 @@ import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { ContentBlock, ImageBlock } from '@deepseek-ai/dsh-llm'
-import { short, rank, normalizeTransfer, type Priority, type Transfer } from './policy.ts'
+import { short, rank, type Priority } from './policy.ts'
 
+type NoteKind = 'knowledge' | 'progress'
 export type Note = {
+  kind?: NoteKind // Unmarked notes in older sessions are knowledge notes.
   id: string
   version: number
   title: string
@@ -32,6 +34,7 @@ export interface Filter {
   before?: number
 }
 export type NoteEdit = {
+  kind?: NoteKind
   action: 'create' | 'update' | 'archive'
   id?: string
   title?: string
@@ -42,8 +45,7 @@ export type NoteEdit = {
 export interface ToolMeta {
   version: 1
   note?: Note
-  transfer?: Transfer
-  unresolved?: number
+  rotation?: 'confirm' | 'ready'
 }
 export const ref = (win: number, seq: number, tool = false) => 'w' + win + ':' + (tool ? 't' : 'e') + seq
 
@@ -62,6 +64,7 @@ export function validNote(x: unknown): x is Note {
   if (!x || typeof x !== 'object') return false
   const n = x as Note
   return (
+    (n.kind === undefined || n.kind === 'knowledge' || n.kind === 'progress') &&
     typeof n.id === 'string' &&
     /^n\d+$/.test(n.id) &&
     Number.isSafeInteger(n.version) &&
@@ -82,7 +85,11 @@ export function toolMeta(event: SessionEvent): ToolMeta | undefined {
 export function editNote(edit: NoteEdit, seq: number, old?: Note): Note {
   if (edit.action !== 'create' && !old) throw new Error('Unknown note id. Call read_notes first.')
   if (edit.action === 'create' && edit.id) throw new Error('create assigns its own id')
+  if (old?.archived) throw new Error('This note is archived. Create a new note instead.')
+  if (old && edit.kind && edit.kind !== (old.kind ?? 'knowledge'))
+    throw new Error('Note type cannot change.')
   const n: Note = {
+    kind: old?.kind ?? edit.kind ?? 'knowledge',
     id: old?.id ?? 'n' + seq,
     version: (old?.version ?? 0) + 1,
     title: edit.title?.trim() ?? old?.title ?? '',
@@ -116,6 +123,7 @@ function database(file: string) {
         'CREATE TABLE IF NOT EXISTS note_versions(id TEXT, version INTEGER, seq INTEGER, note TEXT, PRIMARY KEY(id,version));' +
         'CREATE TABLE IF NOT EXISTS windows(win INTEGER PRIMARY KEY,seq INTEGER,base INTEGER,origin TEXT);' +
         'CREATE TABLE IF NOT EXISTS refs(id TEXT,version INTEGER,related TEXT,PRIMARY KEY(id,version,related));' +
+        'CREATE TABLE IF NOT EXISTS window_progress(win INTEGER PRIMARY KEY, snapshot TEXT NOT NULL);' +
         'CREATE TEMP TABLE session_images(id TEXT PRIMARY KEY, blocks TEXT NOT NULL);',
     )
     return db
@@ -146,7 +154,22 @@ export class History {
   untagged: string[] = []
   locked = false
   lastCheckpoint = -1
-  lastTransfer?: { turn: number | null; data: Transfer; seq: number; unresolved?: number }
+  private step?: { seq: number; withoutSearch?: string }
+  private confirmation = -1
+  private checkpoint?: { owner: string; snapshot: string }
+  requested = false
+
+  // The confirmation must be visible to a later model response. A sibling
+  // tool call in the same batch cannot have seen it.
+  get confirmationState() {
+    if (this.confirmation < 0) return 'none'
+    return (this.step?.seq ?? -1) > this.confirmation ? 'seen' : 'pending'
+  }
+  private resetRequests() {
+    this.step = undefined
+    this.requested = false
+    this.confirmation = -1
+  }
   constructor(root: string, sid: string) {
     const file =
       root === ':memory:' ? root : join(root, createHash('sha256').update(sid).digest('hex') + '.sqlite')
@@ -192,6 +215,7 @@ export class History {
       batch.every(
         (e) =>
           ![
+            'step/end',
             'request/header',
             'system/message',
             'tool/call',
@@ -214,7 +238,7 @@ export class History {
       // Reconstruct on first open, including after interrupted writes and fork/rewind.
       if (!this.initialized) {
         db.exec(
-          "INSERT INTO history_fts(history_fts) VALUES('delete-all'); DELETE FROM events; DELETE FROM windows; DELETE FROM note_versions; DELETE FROM refs; DELETE FROM session_images;",
+          "INSERT INTO history_fts(history_fts) VALUES('delete-all'); DELETE FROM events; DELETE FROM windows; DELETE FROM window_progress; DELETE FROM note_versions; DELETE FROM refs; DELETE FROM session_images;",
         )
         this.win = 1
         this.base = 0
@@ -223,7 +247,8 @@ export class History {
         this.turn = null
         this.warned = 0
         this.locked = false
-        this.lastTransfer = undefined
+        this.checkpoint = undefined
+        this.resetRequests()
         this.lastCheckpoint = -1
         this.untagged = []
         this.pending.clear()
@@ -257,22 +282,32 @@ export class History {
               this.base = this.openingSystem + this.openingTools
             }
             break
+          case 'step/end':
+            this.step = undefined
+            break
           case 'turn/start':
             this.turn = e.data.turn
-            this.lastTransfer = undefined
+            this.resetRequests()
             break
           case 'turn/end':
             this.turn = null
-            this.lastTransfer = undefined
+            this.resetRequests()
             break
           case 'session/end-seed':
             this.locked = false
-            this.lastTransfer = undefined
+            this.resetRequests()
             break
           case 'compaction/start':
+            this.checkpoint = undefined
             this.locked = true
             break
           case 'compaction/end':
+            if (!e.data.error && this.checkpoint?.owner === e.data.compactionId)
+              db.prepare('INSERT INTO window_progress VALUES(?,?)').run(
+                this.win,
+                this.checkpoint.snapshot,
+              )
+            this.checkpoint = undefined
             this.locked = false
             break
           case 'user/message': {
@@ -280,10 +315,29 @@ export class History {
               body = plain(m.content)
             if (m.source.kind === 'compact-checkpoint') {
               // Derive the cursor from the replacement itself, never from a speculative summary.
+              if (this.locked && body.startsWith('<tb-window ')) {
+                const { progress, added } = this.notebook()
+                // Freeze the outgoing version before advancing the window. No
+                // copied note text and no dependence on the current live note.
+                this.checkpoint = {
+                  owner: m.source.compactionId,
+                  snapshot: JSON.stringify({
+                    from: this.win,
+                    progress: progress
+                      ? {
+                          id: progress.id,
+                          version: progress.version,
+                          updated: progress.seq > this.lastCheckpoint,
+                          references: added,
+                        }
+                      : null,
+                  }),
+                }
+              }
               this.untagged = []
               this.win++
               this.warned = 0
-              this.lastTransfer = undefined
+              this.resetRequests()
               this.lastCheckpoint = seq
               const header = /^<tb-window base="(\d+)">/.exec(body)
               this.base = header
@@ -300,7 +354,8 @@ export class History {
               add(eid, seq, 'user', body)
               images(eid, m.content)
             } else if (m.source.kind === 'token-budget') {
-              if (body.startsWith('[Budget:prepare]')) this.warned = 2
+              if (body.startsWith('[Budget:handoff]')) this.warned = 3
+              if (body.startsWith('[Budget:prepare]')) this.warned = Math.max(this.warned, 2)
               if (body.startsWith('[Budget:notes]')) this.warned = Math.max(this.warned, 1)
             }
             break
@@ -308,12 +363,19 @@ export class History {
           case 'assistant/message': {
             this.firstRequestDone = true
             this.untagged = []
-            const body = plain(e.data.message.content)
+            const blocks = e.data.message.content
+            const body = plain(blocks)
+            const visible = blocks.filter((b) => b.type !== 'tool-call' || b.name !== 'search_history')
+            this.step = {
+              seq,
+              withoutSearch: visible.length === blocks.length ? undefined : plain(visible),
+            }
             if (body) add(eid, seq, 'assistant', body)
             break
           }
           case 'tool/call': {
             const d = e.data
+            this.step ??= { seq }
             this.pending.set(d.callId, { seq, name: d.name })
             add(eid, seq, 'tool_call', d.name + ' ' + d.arguments, d.name)
             break
@@ -348,21 +410,9 @@ export class History {
                 db.prepare('INSERT INTO refs VALUES(?,?,?)').run(n.id, n.version, r)
               add(n.id + ':v' + n.version, seq, 'note', n.title + '\n' + n.content, n.id)
             }
-            if (call?.name === 'new_context' && meta?.transfer) {
-              // Older releases recorded nested keep lists without resolving them.
-              try {
-                this.lastTransfer = {
-                  turn: this.turn,
-                  data: normalizeTransfer(meta.transfer),
-                  seq,
-                  ...(Number.isSafeInteger(meta.unresolved) && meta.unresolved
-                    ? { unresolved: meta.unresolved }
-                    : {}),
-                }
-              } catch {
-                // A malformed legacy transfer must not break session recovery.
-                this.lastTransfer = undefined
-              }
+            if (call?.name === 'new_context') {
+              if (meta?.rotation === 'ready') this.requested = true
+              if (meta?.rotation === 'confirm' && this.confirmation < 0) this.confirmation = seq
             }
             break
           }
@@ -415,15 +465,36 @@ export class History {
         : this.db.prepare('SELECT note FROM note_versions WHERE id=? AND version=?').get(id, version)
     if (row) return JSON.parse(String(row.note))
   }
-  notes(includeArchived = false): Note[] {
+  notes(includeArchived = false) {
     const rows = this.db
       .prepare(
-        'SELECT note FROM note_versions n WHERE version=(SELECT max(version) FROM note_versions v WHERE n.id=v.id) ORDER BY seq DESC',
+        'SELECT seq,note FROM note_versions n WHERE version=(SELECT max(version) FROM note_versions v WHERE n.id=v.id) ORDER BY seq DESC',
       )
       .all()
     return rows
-      .map((r) => JSON.parse(String(r.note)) as Note)
+      .map((r) => ({ ...(JSON.parse(String(r.note)) as Note), seq: Number(r.seq) }))
       .filter((n) => includeArchived || !n.archived)
+  }
+  notebook() {
+    const notes = this.notes()
+    const progress = notes.find((n) => n.kind === 'progress')
+    const changed = notes.some((n) => n.seq > this.lastCheckpoint)
+    let added: string[] = []
+    if (progress && progress.seq > this.lastCheckpoint) {
+      // Compare against the boundary, not the penultimate edit. Rewriting the
+      // same references several times must not erase a new selection.
+      const row = this.db
+        .prepare('SELECT note FROM note_versions WHERE id=? AND seq<=? ORDER BY version DESC LIMIT 1')
+        .get(progress.id, this.lastCheckpoint)
+      const previous: Note | undefined = row && JSON.parse(String(row.note))
+      added = progress.references.filter((id) => !previous?.references.includes(id))
+    }
+    return { notes, progress, changed, added }
+  }
+  snapshot(item: Pick<Item, 'kind' | 'win'>) {
+    if (item.kind !== 'handoff') return
+    const row = this.db.prepare('SELECT snapshot FROM window_progress WHERE win=?').get(item.win)
+    return row && JSON.parse(String(row.snapshot))
   }
   search(filter: Filter) {
     const q = filter.query?.trim() ?? ''
@@ -454,6 +525,17 @@ export class History {
       conditions.push('seq<?')
       args.push(filter.before)
     }
+    // Hide this step's searches only in the query view. Other calls and
+    // assistant text still count, and exact-ID reads keep their original bytes.
+    const step = this.step
+    if (step) {
+      conditions.push("NOT (seq>=? AND name='search_history' AND kind IN ('tool_call','tool_result'))")
+      args.push(step.seq)
+      if (step.withoutSearch !== undefined) {
+        conditions.push('(seq<>? OR (length(?)>0 AND instr(lower(?),lower(?))>0))')
+        args.push(step.seq, step.withoutSearch, step.withoutSearch, q)
+      }
+    }
     const where = conditions.length ? ' WHERE ' + conditions.join(' AND ') : ''
     const limit = Math.min(25, Math.max(1, Math.floor(filter.limit ?? 8)))
     const rows = this.db
@@ -464,10 +546,12 @@ export class History {
       )
       .all(...args, limit) as unknown as Item[]
     return rows.map(({ body, ...item }) => {
+      if (step && item.seq === step.seq && step.withoutSearch !== undefined) body = step.withoutSearch
       const at = q ? Math.max(0, body.toLowerCase().indexOf(q.toLowerCase()) - 72) : 0
       const count = this.images(item.id).length
       return {
         ...item,
+        snapshot: this.snapshot(item),
         ...(count ? { image_count: count } : {}),
         preview: (at ? '…' : '') + short(body.slice(at), 240),
       }

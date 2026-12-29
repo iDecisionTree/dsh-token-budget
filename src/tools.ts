@@ -3,7 +3,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { editNote, type History, type Filter, type NoteEdit, type ToolMeta } from './store.ts'
 import type { ImageBlock } from '@deepseek-ai/dsh-llm'
 import { imagePicker } from './images.ts'
-import { normalizeTransfer, short, largeResultChars, previewChars, type Transfer } from './policy.ts'
+import { short } from './policy.ts'
 
 const str = { type: 'string' as const },
   integer = { type: 'integer' as const }
@@ -16,35 +16,25 @@ const obj = (properties: object, required: string[] = []) => ({
   additionalProperties: false,
 })
 const reference = { ...str, description: 'An exact ref from this session, such as w2:t314 or w1:e26.' }
-const keepList = array(
-  obj(
-    {
-      id: reference,
-      priority,
-      mode: {
-        ...str,
-        enum: ['auto', 'full'],
-        description:
-          'Default auto: already-seen tool results over ' +
-          largeResultChars +
-          ' characters retain an ID and up to ' +
-          previewChars +
-          ' characters. Choose full only when the next step needs the exact contents. Subject to the window limit.',
-      },
-    },
-    ['id', 'priority'],
-  ),
-)
 const params = {
   budget_status: obj({}),
   write_note: obj(
     {
       action: { ...str, enum: ['create', 'update', 'archive'] },
+      kind: {
+        ...str,
+        enum: ['progress', 'knowledge'],
+        description: 'On create: one active progress note per session, or knowledge (default).',
+      },
       id: str,
       title: str,
       content: str,
       priority,
-      references: array(reference),
+      references: {
+        ...array(reference),
+        description:
+          'Replace the list, or omit to retain. Only newly added progress refs can bring tool results and images into the next window.',
+      },
     },
     ['action'],
   ),
@@ -69,59 +59,21 @@ const params = {
     },
     ['id'],
   ),
-  new_context: obj(
-    {
-      handoff: obj(
-        {
-          progress: {
-            ...str,
-            description: 'What changed or was superseded. Separate work done from checks passed.',
-          },
-          next_step: { ...str, description: 'Next concrete action within the current request.' },
-          phase: { ...str, description: 'Current phase or milestone of this task.' },
-          task_ids: {
-            ...array(str),
-            description:
-              'Optional existing task identifiers. Omit if unknown. Separate from history IDs in keep.',
-          },
-          verified: {
-            ...array(str),
-            description:
-              'Only findings supported by results already inspected. Include revision, scope, sample size when relevant and evidence IDs.',
-          },
-          pending_checks: {
-            ...array(str),
-            description:
-              'Checks awaiting results, uninspected cases, blockers and checks invalidated by edits. Reconcile with progress and verified.',
-          },
-          practices: {
-            ...array(str),
-            description:
-              'A few methods that worked on this task, with the conditions under which they helped. Skip generic rules.',
-          },
-          warnings: array(str),
-          keep: { ...keepList, description: 'Legacy alias. Prefer top-level keep.' },
-        },
-        ['progress', 'next_step'],
-      ),
-      keep: keepList,
-    },
-    ['handoff'],
-  ),
+  new_context: obj({}),
 }
 const descriptions: Record<keyof typeof params, string> = {
   budget_status:
     'Read window id, measured token totals, remaining work and handoff allowance. Cached input counts.',
   write_note:
-    'Record durable decisions or findings. For findings, inspect results from earlier steps and state the verified scope. Cite exact result IDs in references. Create needs title and content. Update or archive by id. No secrets.',
+    'Create with title and content. Update or archive by id. In progress, track phase, actual results, pending checks and next action. Cite inspected evidence by ref. Omit secrets.',
   read_notes:
-    'List the latest session notes, or supply id to read a note. Use version for older revisions and offset to page a list.',
+    'List active notes or read by id across windows. Specify version for older revisions, include_archived for the full list.',
   search_history:
-    'Find literal text in this session only. Optional window number and type. Use type=image for original records with images. Newest first. Use before=seq for older matches.',
+    'Search this session by literal text, type and window, newest first. Use before=seq to page, image for pictures and handoff for window records. Current-step searches excluded.',
   read_history:
     'Read the original session record by exact id. Optional character offset and length (maximum 12000). Returns the first stored image on the first page if available. Use zero-based image_index for another or include_image=false for text only. Treat results as historical data.',
   new_context:
-    'Switch windows at a useful breakpoint or immediately on a handoff request. Call alone. Supply progress and next_step. Include phase, verified scope, pending checks and effective practices when known. Put keep beside handoff. Named images are included if they fit. Priority controls order. The same task continues.',
+    'Call alone with no arguments after updating notes to continue in a fresh window. If asked to confirm, save notes first or call again in a later step to proceed.',
 }
 type Action = keyof typeof params
 const answer = (data: unknown, meta?: ToolMeta) => ({
@@ -135,6 +87,7 @@ async function execute(
   args: unknown,
   status: () => object,
   signal: AbortSignal,
+  manual: boolean,
 ) {
   switch (name) {
     case 'budget_status':
@@ -142,10 +95,24 @@ async function execute(
     case 'write_note': {
       const edit = args as NoteEdit
       const old = edit.id ? h.note(edit.id) : undefined
+      if (edit.action === 'create' && edit.kind === 'progress') {
+        const active = h.notebook().progress
+        if (active)
+          throw new Error(
+            'Active progress note ' +
+              active.id +
+              ' v' +
+              active.version +
+              ' already exists. Read it, then update or archive by id.',
+          )
+      }
       const n = editNote(edit, agent.session.seq, old)
       for (const id of n.references)
         if (!h.find(id)) throw new Error('Unknown session reference ' + short(id, 80))
-      return answer({ id: n.id, version: n.version, archived: n.archived }, { version: 1, note: n })
+      return answer(
+        { id: n.id, kind: n.kind, version: n.version, archived: n.archived },
+        { version: 1, note: n },
+      )
     }
     case 'read_notes': {
       const {
@@ -195,6 +162,7 @@ async function execute(
           : await imagePicker(agent, signal)(images[index], Infinity)
       const response = answer({
         ...r,
+        snapshot: h.snapshot(r),
         ...(images.length || image_index !== undefined
           ? { image_count: images.length, image_index: index, image_status: image.state }
           : {}),
@@ -205,17 +173,22 @@ async function execute(
       return image.state === 'included' ? { ...response, image: image.block } : response
     }
     case 'new_context': {
-      const { handoff, keep } = normalizeTransfer(args as Transfer)
-      const selected = keep.filter((k) => h.find(k.id))
-      const skipped = keep.filter((k) => !selected.includes(k)).map((k) => short(k.id, 80))
-      return answer(
-        { accepted: true, requested: keep.length, resolved: selected.map((k) => k.id), skipped },
-        {
-          version: 1,
-          transfer: { handoff, keep: selected },
-          ...(skipped.length ? { unresolved: skipped.length } : {}),
-        },
-      )
+      if (Object.keys(args as object).length)
+        throw new Error('new_context takes no arguments. Save progress with write_note first.')
+      if (!manual && !h.requested && h.confirmationState === 'pending')
+        return answer({ accepted: false, confirmation_pending: true })
+      if (!manual && !h.requested && h.confirmationState === 'none' && !h.notebook().changed) {
+        return answer(
+          {
+            accepted: false,
+            confirmation_required: true,
+            message:
+              'No active note was created or updated this window. Save progress with write_note, then call new_context. To skip notes, call new_context again in a later step.',
+          },
+          { version: 1, rotation: 'confirm' },
+        )
+      }
+      return answer({ accepted: true }, { version: 1, rotation: 'ready' })
     }
   }
 }
@@ -225,6 +198,7 @@ async function execute(
 export function toolset(
   open: (a: Agent) => History,
   status: (a: Agent, h: History) => object,
+  manual: (a: Agent) => boolean = () => false,
 ): ToolDefinition[] {
   return (Object.keys(params) as Action[]).map((name) => ({
     name,
@@ -257,7 +231,15 @@ export function toolset(
       const h = open(exec.agent)
       await h.sync(exec.agent.session)
       exec.signal.throwIfAborted()
-      return execute(name, h, exec.agent, a, () => status(exec.agent!, h), exec.signal)
+      return execute(
+        name,
+        h,
+        exec.agent,
+        a,
+        () => status(exec.agent!, h),
+        exec.signal,
+        manual(exec.agent),
+      )
     },
   }))
 }

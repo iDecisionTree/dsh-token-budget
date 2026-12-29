@@ -72,7 +72,7 @@ export function openingBudget(b: ReturnType<typeof budget>) {
       ', including one shared ' +
       units(b.handoff_buffer) +
       ' handoff reserve.',
-    'Handoff requested at ' +
+    'Note preparation starts at ' +
       units(at.context) +
       ' total or ' +
       units(at.window) +
@@ -83,85 +83,9 @@ export function openingBudget(b: ReturnType<typeof budget>) {
 }
 
 export type Priority = 'high' | 'medium' | 'low'
-// Priority orders admission. Full text is an independent, best-effort request.
-export type Keep = { id: string; priority: Priority; mode?: 'auto' | 'full' }
 export const largeResultChars = 8192
 export const previewChars = 2400
-export interface Handoff {
-  progress: string
-  next_step: string
-  warnings?: string[]
-  phase?: string
-  task_ids?: string[]
-  verified?: string[]
-  pending_checks?: string[]
-  practices?: string[]
-}
-export type Transfer = { handoff: Handoff; keep?: Keep[] }
-export type Reason = 'manual' | 'model' | 'limit' | 'missed'
 export const rank = { high: 3, medium: 2, low: 1 }
-
-/** Older callers can put keep inside handoff. Never leave that copy in the summary. */
-export function normalizeTransfer(value: Transfer): Transfer & { keep: Keep[] } {
-  const { handoff, keep } = value
-  if (
-    !handoff ||
-    typeof handoff.progress !== 'string' ||
-    !handoff.progress.trim() ||
-    typeof handoff.next_step !== 'string' ||
-    !handoff.next_step.trim() ||
-    (handoff.warnings !== undefined &&
-      (!Array.isArray(handoff.warnings) || handoff.warnings.some((x) => typeof x !== 'string')))
-  )
-    throw new Error(
-      'Provide progress and next_step as non-empty strings and warnings as a list of strings.',
-    )
-  const { progress, next_step, warnings } = handoff
-  const summary: Handoff = { progress, next_step, ...(warnings === undefined ? {} : { warnings }) }
-  // Optional claims from this handoff only. Task IDs are opaque labels, never
-  // history lookups. Never copy a prior task's choices into a new transfer.
-  if (handoff.phase !== undefined) {
-    if (typeof handoff.phase !== 'string') throw new Error('phase must be a string.')
-    if (handoff.phase.trim()) summary.phase = handoff.phase.trim()
-  }
-  for (const field of ['task_ids', 'verified', 'pending_checks', 'practices'] as const) {
-    const list = handoff[field]
-    if (list === undefined) continue
-    if (!Array.isArray(list) || list.some((s) => typeof s !== 'string'))
-      throw new Error(field + ' must be a list of strings.')
-    const values = [...new Set(list.map((s) => s.trim()).filter(Boolean))]
-    if (values.length) summary[field] = values
-  }
-  if (JSON.stringify(summary).length > 14000) throw new Error('Shorten the handoff to 14000 characters.')
-  const chosen = new Map<string, Keep>()
-  for (const list of [keep, (handoff as Handoff & { keep?: Keep[] }).keep]) {
-    if (list === undefined) continue
-    if (!Array.isArray(list) || list.length > 64)
-      throw new Error('keep must be an array of up to 64 references.')
-    for (const entry of list) {
-      if (
-        !entry ||
-        typeof entry.id !== 'string' ||
-        !entry.id.trim() ||
-        typeof entry.priority !== 'string' ||
-        !Object.hasOwn(rank, entry.priority) ||
-        (entry.mode !== undefined && entry.mode !== 'full' && entry.mode !== 'auto')
-      )
-        throw new Error(
-          'Invalid keep entry. Supply id, priority (high, medium or low) and optional mode (auto or full).',
-        )
-      const { id, priority, mode } = entry as Keep
-      const prev = chosen.get(id)
-      chosen.set(id, {
-        id,
-        priority: prev && rank[prev.priority] > rank[priority] ? prev.priority : priority,
-        ...(mode === 'full' || prev?.mode === 'full' ? { mode: 'full' as const } : {}),
-      })
-    }
-  }
-  if (chosen.size > 64) throw new Error('Choose at most 64 distinct history references in total.')
-  return { handoff: summary, keep: [...chosen.values()] }
-}
 export const short = (text: string, n: number) => (text.length <= n ? text : text.slice(0, n) + '…')
 export function excerpt(text: string, limit: number) {
   if (text.length <= limit) return text
@@ -169,23 +93,15 @@ export function excerpt(text: string, limit: number) {
   return text.slice(0, half) + ' […] ' + (half ? text.slice(-half) : '')
 }
 
-/** Manage competing user, tool and limit requests at one step boundary. */
+/** Manual requests get one response. Budget preparation can span several steps. */
 export class Control {
-  warned = 0
-  pending = false
-  prompted = false
-  transfer?: Transfer
-  clear() {
-    this.prompted = this.pending = false
-    this.transfer = undefined
-  }
-  decide(stage: Stage, blocked = false): Reason | 'ask' | 'notes' | 'prepare' | 'none' {
-    if (blocked) return 'none'
+  manual: 'none' | 'pending' | 'offered' = 'none'
+
+  decide(stage: Stage, warned: number, requested: boolean) {
     if (stage === 'force') return 'limit'
-    if (this.transfer) return 'model'
-    if (this.prompted) return 'missed'
-    if (stage === 'handoff' || this.pending) return 'ask'
-    if ((stage === 'notes' || stage === 'prepare') && stages.indexOf(stage) > this.warned) return stage
+    if (requested || this.manual === 'offered') return 'rotate'
+    if (this.manual === 'pending') return 'manual'
+    if (stage !== 'normal' && stages.indexOf(stage) > warned) return stage
     return 'none'
   }
 }
