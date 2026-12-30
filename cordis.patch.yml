@@ -1,4 +1,4 @@
-# Adapted from DeepSeek Harness Standard v0.4.0-rc.1. See LICENSE.dsh.
+# Adapted from DeepSeek Harness Standard (Legacy) for native tools. See NOTICE.md.
 - insert:
     - id: token-budget
       name: dsh-token-budget
@@ -7,7 +7,7 @@
       config:
         id: token-budget
         name: Token Budget
-        description: "基于 Standard 的长任务上下文管理，支持双重预算、笔记与本地换窗。"
+        description: "使用原生工具的长任务预设，支持双重预算、笔记与本地换窗。"
         order: 12
         plugins:
           - id: persona
@@ -36,6 +36,25 @@
               sampleOverCapGlobResults: false
           - id: tool-jobs
             name: '@deepseek-ai/dsh-tool-jobs'
+          # Older hosts register Computer Use globally. Newer hosts supply this
+          # preset adapter, which follows the host's existing permissions.
+          - id: tool-cua
+            name: '@deepseek-ai/dsh-tool-cua'
+            disabled: !!js |-
+              (() => {
+                const name = '@deepseek-ai/dsh-tool-cua'
+                const packages = ctx.get('pluginPackages')
+                if (packages) return !packages.packageOf(name, baseUrl)
+                try {
+                  process.getBuiltinModule('node:module').createRequire(baseUrl).resolve(name)
+                  return false
+                } catch (error) {
+                  if (error.code === 'MODULE_NOT_FOUND') return true
+                  throw error
+                }
+              })()
+            config:
+              exposedTool: cua_run_code
           - id: tool-schedule
             name: '@deepseek-ai/dsh-tool-schedule'
           - id: skill-filesystem

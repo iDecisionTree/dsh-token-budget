@@ -54,7 +54,7 @@ flowchart TD
 https://github.com/iDecisionTree/dsh-token-budget
 ```
 
-按提示重启 dsh，新建会话并选择 **Token Budget** 预设。原有的 Standard 会话保持不变。
+按提示重启 dsh，在新任务的模式选择器中选择 **Token Budget**。这是独立预设，无需开启传统模式，也不会改变宿主默认模式。若升级宿主后入口消失，参见[宿主兼容与升级](./docs/GUIDE.md#宿主兼容与升级)。
 
 在「设置 → Token Budget」查看或调整预算。需要手动换窗时，输入 `/new-context`。原生 `/compact` 仍可使用。
 
