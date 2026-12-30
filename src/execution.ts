@@ -27,8 +27,8 @@ export function executions(
     const e = events[i]
     if (e.type !== 'job/settled' || !e.data.toolCall) continue
     const { callId, rootCallId } = e.data.toolCall
-    if (callId !== rootCallId) continue
-    jobs.set(callId, jobs.has(callId) ? null : e.data)
+    const key = JSON.stringify([rootCallId, callId])
+    jobs.set(key, jobs.has(key) ? null : e.data)
   }
   for (let i = events.length - 1; i > since && result.length < 16; i--) {
     const e = events[i]
@@ -38,16 +38,19 @@ export function executions(
       (e.type === 'user/message' && e.data.source.kind === 'user')
     )
       break
-    if (e.type !== 'tool/result') continue
+    if (e.type !== 'tool/result' && e.type !== 'tool/ptc-dispatch') continue
     const item = lookup(e.seq)
     if (item?.kind !== 'tool_result' || item.name === 'new_context' || !/^w\d+:t\d+$/.test(item.id))
       continue
-    const job = jobs.get(e.data.message.toolCallId)
+    const data = e.data
+    const nested = 'subCallId' in data
+    const callId = nested ? data.subCallId : data.message.toolCallId
+    const job = jobs.get(JSON.stringify([nested ? data.rootCallId : callId, callId]))
     const shell = item.name === 'pwsh' || item.name === 'bash'
     result.push({
       tool: /^[a-zA-Z0-9_.-]{1,48}$/.test(item.name) ? item.name : 'tool',
       id: item.id,
-      status: e.data.message.isError ? 'error' : 'ok',
+      status: (nested ? data.isError : data.message.isError) ? 'error' : 'ok',
       ...(shell ? { process: processOutcome(job?.kind === item.name ? job : undefined) } : {}),
     })
   }

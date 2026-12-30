@@ -27,7 +27,8 @@ const guide = [
   'Independent checks may run together. Inspect actual results in a later step before claiming success. Exit code 0 alone is insufficient. Distinguish samples from full coverage and recheck affected cases after edits.',
   'Use write_note with kind=progress for changing values, verified scope, pending checks and next action. Update the same note by id. Keep stable constraints and reusable methods in knowledge notes. Correct or archive stale ones.',
   'Put key inspected result IDs in references, especially tests and screenshots needed next. Recover details with read_notes or read_history before repeating work. An image marker has no pixels.',
-  'Switch at a useful breakpoint with new_context() alone. Notes and preparation reminders are advisory. In the reserve, finish saving notes before switching. Never rotate in a loop or declare work complete to reset context.',
+  'Use run_code for all tools. Budget tools return JSON in .text. Example: inspect((await tools.read_notes({})).text). For a recovered image also inspect the returned .image. [ref:] identifies the program output, [tools:] its individual results.',
+  'Switch at a useful breakpoint with a separate program: inspect((await tools.new_context({})).text). Notes and reminders are advisory. In the reserve, finish saving notes before switching. Never rotate in a loop or declare work complete to reset context.',
 ].join('\n')
 
 function notice(tag: string, text: string): UserMessage {
@@ -97,21 +98,21 @@ export function apply(ctx: Context) {
     'tools/post-execute',
     async (exec, result, next) => {
       const decision = await next()
-      if (!exec.agent || exec.signal.aborted) return decision
-      let id: string | undefined
+      if (!exec.agent || exec.parent || exec.signal.aborted) return decision
+      let label: string | undefined
       try {
         const h = open(exec.agent)
         await h.sync(exec.agent.session)
-        id = h.callRef(exec.callId)
+        label = h.resultLabel(exec.callId)
       } catch {
         // A storage error must never hide a successful tool outcome. The next pre-step
         // retries indexing before making any destructive change to the model view.
         ctx.logger.warn('Token Budget 索引暂不可写，保留工具原始结果。')
         return decision
       }
-      if (!id || decision.kind !== 'accept' || decision.value !== undefined) return decision
+      if (!label || decision.kind !== 'accept' || decision.value !== undefined) return decision
       const content = decision.content ?? result.content
-      return { ...decision, content: [{ type: 'text' as const, text: '[ref:' + id + ']' }, ...content] }
+      return { ...decision, content: [{ type: 'text' as const, text: label }, ...content] }
     },
     { prepend: true },
   )
@@ -223,7 +224,7 @@ export function apply(ctx: Context) {
               'handoff',
               windowLabel +
                 b.remaining +
-                ' reserve tokens left. Save notes over as many steps as needed within this reserve, then call new_context() alone. At the limit the window switches automatically. ' +
+                ' reserve tokens left. Save notes within this reserve, then call tools.new_context({}) alone via run_code. At the limit the window switches automatically. ' +
                 noteStatus(h),
             ),
           )

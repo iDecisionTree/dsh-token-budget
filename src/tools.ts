@@ -27,7 +27,11 @@ const params = {
         description:
           'Use one active progress note per session for current state and next action. Use knowledge (default) for lasting constraints and methods.',
       },
-      id: { ...str, description: 'For update/archive use the base note ID without a version suffix.' },
+      id: {
+        ...str,
+        description:
+          'For update/archive use the exact base ID such as n12, including the n prefix and no version suffix.',
+      },
       title: str,
       content: str,
       priority,
@@ -71,7 +75,7 @@ const descriptions: Record<keyof typeof params, string> = {
   budget_status:
     'Read window id, measured token totals, remaining work and handoff allowance. Cached input counts.',
   write_note:
-    'Create with title and content. Update the same progress note by id at milestones. Revise or archive superseded knowledge. Omit secrets and routine logs.',
+    'Create with title and content. Update the same progress note by its exact id (e.g. n12, never 12). Revise or archive superseded knowledge. Omit secrets and routine logs.',
   read_notes:
     'Read a full note by id across windows, including archived notes. A bare id reads the latest version unless version is supplied. Without id, list previews.',
   search_history:
@@ -125,6 +129,10 @@ async function execute(
       if (edit.id?.includes(':'))
         throw new Error(
           'A revision ID is read-only. Check the latest note, then update or archive its base ID.',
+        )
+      if (edit.id !== undefined && !/^n\d+$/.test(edit.id))
+        throw new Error(
+          'Use the full note ID including n, e.g. n12. Check IDs with tools.read_notes({}).',
         )
       const old = edit.id ? h.note(edit.id) : undefined
       if (edit.action === 'create' && edit.kind === 'progress') {
@@ -268,8 +276,7 @@ export function toolset(
       if (!exec.agent) throw new Error('A live Token Budget session is required.')
       exec.signal.throwIfAborted()
       const h = open(exec.agent)
-      await h.sync(exec.agent.session)
-      exec.signal.throwIfAborted()
+      await h.syncTool(exec.agent.session, exec.callId, exec.signal)
       return execute(
         name,
         h,

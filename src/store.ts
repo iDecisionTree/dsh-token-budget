@@ -2,7 +2,9 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { mkdirSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-tool-registry-ptc/types'
 import type { ContentBlock, ImageBlock } from '@deepseek-ai/dsh-llm'
 import { short, rank, type Priority } from './policy.ts'
 
@@ -78,9 +80,19 @@ export function validNote(x: unknown): x is Note {
   )
 }
 export function toolMeta(event: SessionEvent): ToolMeta | undefined {
-  if (event.type !== 'tool/result' || event.data.message.isError) return
+  if (event.type !== 'tool/result' && event.type !== 'tool/ptc-dispatch') return
+  if (event.type === 'tool/result' ? event.data.message.isError : event.data.isError) return
   const m = event.data.meta as { tokenBudget?: ToolMeta } | undefined
   if (m?.tokenBudget?.version === 1) return m.tokenBudget
+}
+
+type PendingCall = { seq: number; name: string; root?: string; children?: string[] }
+
+// Programs consume the original structured values. Only the outer result
+// carries an index of the independently readable dispatches.
+function label(id: string, call?: PendingCall) {
+  const children = call?.children
+  return '[ref:' + id + ']' + (children?.length ? '\n[tools: ' + children.join(', ') + ']' : '')
 }
 export function editNote(edit: NoteEdit, seq: number, old?: Note): Note {
   if (edit.action !== 'create' && !old) throw new Error('Unknown note id. Call read_notes first.')
@@ -142,7 +154,7 @@ export class History {
   private position = 0
   private initialized = false
   private busy: Promise<unknown> = Promise.resolve()
-  private pending = new Map<string, { seq: number; name: string }>()
+  private pending = new Map<string, PendingCall>()
   private closed = false
   win = 1
   base = 0
@@ -208,6 +220,29 @@ export class History {
     this.busy = work.catch(() => {})
     return work
   }
+  // PTC resolves the JS promise before the optional log writer appends the
+  // dispatch. Wait for earlier mutations in this program, never for our own
+  // result or a later sibling. Don't act on stale state if logging stalls.
+  async syncTool(session: Session, callId: string, signal: AbortSignal) {
+    for (let wait = 4; ; wait *= 2) {
+      await this.sync(session)
+      signal.throwIfAborted()
+      const current = this.pending.get(callId)
+      if (
+        !current?.root ||
+        !Array.from(this.pending.values()).some(
+          (p) =>
+            p.root === current.root &&
+            p.seq < current.seq &&
+            (p.name === 'write_note' || p.name === 'new_context'),
+        )
+      )
+        return
+      if (wait > 2048)
+        throw new Error('Earlier note or window request still being recorded. Retry in a later step.')
+      await delay(wait, undefined, { signal })
+    }
+  }
   private ingest(batch: readonly SessionEvent[]) {
     const db = this.db
     if (
@@ -220,6 +255,8 @@ export class History {
             'system/message',
             'tool/call',
             'tool/result',
+            'tool/ptc-dispatch-start',
+            'tool/ptc-dispatch',
             'user/message',
             'assistant/message',
             'turn/start',
@@ -365,7 +402,11 @@ export class History {
             this.untagged = []
             const blocks = e.data.message.content
             const body = plain(blocks)
-            const visible = blocks.filter((b) => b.type !== 'tool-call' || b.name !== 'search_history')
+            // The current program contains the literal search query. Its
+            // individual non-search dispatches are indexed separately.
+            const visible = blocks.filter(
+              (b) => b.type !== 'tool-call' || (b.name !== 'search_history' && b.name !== 'run_code'),
+            )
             this.step = {
               seq,
               withoutSearch: visible.length === blocks.length ? undefined : plain(visible),
@@ -373,31 +414,54 @@ export class History {
             if (body) add(eid, seq, 'assistant', body)
             break
           }
-          case 'tool/call': {
+          case 'tool/call':
+          case 'tool/ptc-dispatch-start': {
             const d = e.data
             this.step ??= { seq }
-            this.pending.set(d.callId, { seq, name: d.name })
-            add(eid, seq, 'tool_call', d.name + ' ' + d.arguments, d.name)
+            const nested = 'subCallId' in d
+            this.pending.set(nested ? d.subCallId : d.callId, {
+              seq,
+              name: d.name,
+              root: nested ? d.rootCallId : undefined,
+            })
+            add(
+              eid,
+              seq,
+              'tool_call',
+              d.name + ' ' + (nested ? JSON.stringify(d.arguments) : d.arguments),
+              d.name,
+            )
             break
           }
-          case 'tool/result': {
-            const d = e.data,
-              call = this.pending.get(d.message.toolCallId)
-            this.pending.delete(d.message.toolCallId)
-            const id = ref(this.win, call?.seq ?? seq, !!call)
-            const body = plain(d.message.content)
-            images(id, d.message.content)
-            const prefix = '[ref:' + id + ']\n'
-            if (!body.startsWith('[ref:' + id + ']'))
-              this.untagged.push((call?.name ?? 'result') + '=' + id)
-            add(
-              id,
-              seq,
-              'tool_result',
-              body.startsWith(prefix) ? body.slice(prefix.length) : body,
-              call?.name,
-            )
-            const meta = toolMeta(e)
+          case 'tool/result':
+          case 'tool/ptc-dispatch': {
+            const d = e.data
+            const nested = 'subCallId' in d
+            const callId = nested ? d.subCallId : d.message.toolCallId
+            const call = this.pending.get(callId)
+            const paired =
+              call &&
+              (nested ? call.root === d.rootCallId && call.name === d.name : call.root === undefined)
+            if (paired) this.pending.delete(callId)
+            const id = ref(this.win, paired ? call.seq : seq, !!paired)
+            const content = nested ? d.content : d.message.content
+            images(id, content)
+            const meta = paired ? toolMeta(e) : undefined
+            let body = plain(content)
+            if (nested) {
+              const root = this.pending.get(d.rootCallId)
+              let entry = d.name + '=' + id + (d.isError ? ' error' : '')
+              if (call?.name === 'new_context' && meta?.rotation === 'confirm')
+                entry += ' confirmation required: save notes or ask again next step'
+              if (root) (root.children ??= []).push(entry)
+              else this.untagged.push(entry)
+            } else {
+              const prefix = label(id, call)
+              if (body === prefix) body = ''
+              else if (body.startsWith(prefix + '\n')) body = body.slice(prefix.length + 1)
+              else this.untagged.push((call?.name ?? 'result') + '=' + id, ...(call?.children ?? []))
+            }
+            add(id, seq, 'tool_result', body, paired ? call.name : undefined)
             if (call?.name === 'write_note' && validNote(meta?.note)) {
               const n = meta.note
               db.prepare('INSERT INTO note_versions VALUES(?,?,?,?)').run(
@@ -428,9 +492,9 @@ export class History {
       throw e
     }
   }
-  callRef(callId: string) {
+  resultLabel(callId: string) {
     const call = this.pending.get(callId)
-    if (call) return ref(this.win, call.seq, true)
+    if (call) return label(ref(this.win, call.seq, true), call)
   }
   users(): Item[] {
     return this.db
@@ -529,7 +593,9 @@ export class History {
     // assistant text still count, and exact-ID reads keep their original bytes.
     const step = this.step
     if (step) {
-      conditions.push("NOT (seq>=? AND name='search_history' AND kind IN ('tool_call','tool_result'))")
+      conditions.push(
+        "NOT (seq>=? AND name IN ('search_history','run_code') AND kind IN ('tool_call','tool_result'))",
+      )
       args.push(step.seq)
       if (step.withoutSearch !== undefined) {
         conditions.push('(seq<>? OR (length(?)>0 AND instr(lower(?),lower(?))>0))')

@@ -312,19 +312,31 @@ export async function rebuild(req: Request) {
   let unread = true
   let preceding: Item | undefined
   let assistantCount = 0
-  const saved = new Set<string>()
+  let stepEnd = log.length
   for (const seq of replaced.slice().reverse()) {
     const event = log[seq]
-    if (event.type === 'tool/result' && toolMeta(event)?.note) saved.add(event.data.message.toolCallId)
     if (event.type === 'assistant/message') {
       assistantCount++
       const item = history.byEvent(seq)
-      // The selected note already represents successful writes. Keep adjacent
-      // text, failed writes and other calls, but never replay a rotation request.
+      // Nested dispatches live in the log, outside the model-facing surface.
+      // Omit programs that already saved a note or requested rotation, without
+      // parsing their source. Their results and individual IDs remain available.
+      const saved = new Set<string>()
+      for (let i = seq + 1; i < stepEnd; i++) {
+        const child = log[i]
+        if (child.type === 'tool/result' && toolMeta(child)?.note)
+          saved.add(child.data.message.toolCallId)
+        if (child.type !== 'tool/ptc-dispatch') continue
+        const meta = toolMeta(child)
+        if (
+          (child.data.name === 'write_note' && meta?.note) ||
+          (child.data.name === 'new_context' && meta?.rotation)
+        )
+          saved.add(child.data.rootCallId)
+      }
+      stepEnd = seq
       const blocks = event.data.message.content.filter(
-        (b) =>
-          b.type !== 'tool-call' ||
-          (b.name !== 'new_context' && !(b.name === 'write_note' && saved.has(b.id))),
+        (b) => b.type !== 'tool-call' || (b.name !== 'new_context' && !saved.has(b.id)),
       )
       const body = plain(blocks)
       if (item && body) recent.push({ ...item, body })
